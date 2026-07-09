@@ -2,6 +2,7 @@ import type { Request } from "firebase-functions/v2/https";
 import type { Response } from "express";
 import type { DecodedIdToken } from "firebase-admin/auth";
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
+import { getStorage } from "firebase-admin/storage";
 import { normalizeEmail } from "./utils";
 import { invalidateBook } from "./access";
 import { requireBookRole, jsonBody } from "./api";
@@ -82,6 +83,19 @@ export async function handleGetBook(
   if (!ok) return;
   const { book, role } = ok;
 
+  // Standalone files live flat under books/{id}/files/ and are served at
+  // /b/{id}/files/{name}. 1000 is a sanity cap, not pagination.
+  const prefix = `books/${bookId}/files/`;
+  const [objects] = await getStorage().bucket().getFiles({ prefix, maxResults: 1000 });
+  const files = objects
+    .filter((f) => f.name !== prefix)
+    .map((f) => ({
+      name: f.name.slice(prefix.length),
+      size: Number(f.metadata.size ?? 0),
+      updated: f.metadata.updated ?? null,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+
   res.json({
     id: bookId,
     title: book.title,
@@ -90,6 +104,7 @@ export async function handleGetBook(
     builds: Object.entries(book.currentBuilds)
       .map(([slot, ts]) => ({ slot, published: ts }))
       .sort((a, b) => a.slot.localeCompare(b.slot)),
+    files,
   });
 }
 
