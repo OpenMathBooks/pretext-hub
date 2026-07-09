@@ -1,22 +1,28 @@
-# Firebase build and deployment files
-/firebase-debug.log
-/firebase-debug.*.log
-.firebaserc
+# Dependencies
+node_modules/
 
-# Firebase Hosting
-/firebase.json
+# Build output
+dist/
+web/dist/
+functions/lib/
+
+# Firebase local artifacts
+firebase-debug.log
+firebase-debug.*.log
+.firebase/
 *.cache
-hosting/.cache
 
-# Firebase Functions
-/functions/node_modules/
-/functions/.env
-/functions/package-lock.json
+# Emulator data
+firebase-export-*/
+ui-debug.log
+firestore-debug.log
+pubsub-debug.log
+database-debug.log
 
-# Firebase Emulators
-/firebase-*.zip
-/.firebase/
-/emulator-ui/
+# Environment / secrets
+.env
+.env.*
+!.env.example
 
 # Logs
 *.log
@@ -24,5 +30,6 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 
-# Environment files (local configs)
-/.env.*
+# Editor
+.vscode/
+.idea/

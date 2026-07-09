@@ -1,0 +1,25 @@
+{
+  "name": "functions",
+  "private": true,
+  "engines": {
+    "node": "22"
+  },
+  "main": "lib/index.js",
+  "scripts": {
+    "build": "tsc",
+    "build:watch": "tsc --watch",
+    "serve": "npm run build && firebase emulators:start --only functions",
+    "deploy": "firebase deploy --only functions",
+    "logs": "firebase functions:log"
+  },
+  "dependencies": {
+    "cookie": "^1.0.2",
+    "firebase-admin": "^13.0.0",
+    "firebase-functions": "^6.3.0",
+    "mime-types": "^3.0.0"
+  },
+  "devDependencies": {
+    "@types/mime-types": "^2.1.4",
+    "typescript": "^5.7.0"
+  }
+}

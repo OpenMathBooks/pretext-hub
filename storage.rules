@@ -1,0 +1,10 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Locked down for Phase 0/1 — all materials reads go through the
+    // gatekeeper function (Admin SDK). Author upload rules land in Phase 5.
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

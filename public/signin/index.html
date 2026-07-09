@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in — PreTeXt Hub</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; max-width: 26rem;
+           margin: 12vh auto; padding: 0 1.5rem; color: #1a1a2e; line-height: 1.6; }
+    h1 { font-size: 1.6rem; }
+    p { color: #555; }
+    button, input[type=email] {
+      font: inherit; padding: 0.6rem 1rem; border-radius: 6px; width: 100%;
+      box-sizing: border-box; margin-top: 0.5rem;
+    }
+    input[type=email] { border: 1px solid #bbb; }
+    button { border: 1px solid #2a5db0; background: #2a5db0; color: white; cursor: pointer; }
+    button.secondary { background: white; color: #2a5db0; }
+    .divider { text-align: center; color: #999; margin: 1.2rem 0 0.7rem; }
+    #status { margin-top: 1rem; padding: 0.7rem 1rem; border-radius: 6px; display: none; }
+    #status.info  { display: block; background: #eef4ff; color: #1a3a6b; }
+    #status.error { display: block; background: #fdeaea; color: #8b1a1a; }
+  </style>
+  <!-- Reserved Hosting URLs: SDK + auto-generated config for this project -->
+  <script defer src="/__/firebase/12.15.0/firebase-app-compat.js"></script>
+  <script defer src="/__/firebase/12.15.0/firebase-auth-compat.js"></script>
+  <script defer src="/__/firebase/init.js"></script>
+</head>
+<body>
+  <h1>Sign in</h1>
+  <p>Instructor access to PreTeXt Hub materials. Use the email address your
+     book's author has on file for you.</p>
+
+  <button id="google">Sign in with Google</button>
+
+  <div class="divider">or</div>
+
+  <form id="email-form">
+    <input type="email" id="email" placeholder="you@school.edu" required autocomplete="email">
+    <button type="submit" class="secondary">Email me a sign-in link</button>
+  </form>
+
+  <div id="status"></div>
+
+  <script>
+    window.addEventListener("DOMContentLoaded", function () {
+      var auth = firebase.auth();
+      var statusEl = document.getElementById("status");
+
+      function show(kind, msg) { statusEl.className = kind; statusEl.textContent = msg; }
+
+      // Only ever redirect within this site (prevents open-redirect abuse).
+      var params = new URLSearchParams(location.search);
+      var next = params.get("next") || "/";
+      if (!next.startsWith("/") || next.startsWith("//")) next = "/";
+
+      function establishSession(user) {
+        show("info", "Signing you in…");
+        return user.getIdToken().then(function (idToken) {
+          return fetch("/api/sessionLogin", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "same-origin",
+            body: JSON.stringify({ idToken: idToken }),
+          });
+        }).then(function (resp) {
+          if (!resp.ok) throw new Error("sessionLogin failed: " + resp.status);
+          // The HttpOnly cookie now carries the session; the client-side
+          // Firebase user is no longer needed.
+          return auth.signOut();
+        }).then(function () {
+          location.assign(next);
+        }).catch(function (err) {
+          show("error", "Sign-in failed. Please try again. (" + err.message + ")");
+        });
+      }
+
+      document.getElementById("google").addEventListener("click", function () {
+        auth.signInWithPopup(new firebase.auth.GoogleAuthProvider())
+          .then(function (result) { return establishSession(result.user); })
+          .catch(function (err) {
+            if (err.code !== "auth/popup-closed-by-user") {
+              show("error", "Google sign-in failed: " + err.message);
+            }
+          });
+      });
+
+      document.getElementById("email-form").addEventListener("submit", function (e) {
+        e.preventDefault();
+        var email = document.getElementById("email").value.trim();
+        auth.sendSignInLinkToEmail(email, {
+          url: location.origin + "/signin/?next=" + encodeURIComponent(next),
+          handleCodeInApp: true,
+        }).then(function () {
+          localStorage.setItem("emailForSignIn", email);
+          show("info", "Check your email — we sent a sign-in link to " + email + ".");
+        }).catch(function (err) {
+          show("error", "Could not send the link: " + err.message);
+        });
+      });
+
+      // Returning from a magic link?
+      if (auth.isSignInWithEmailLink(location.href)) {
+        var email = localStorage.getItem("emailForSignIn");
+        if (!email) {
+          // Link opened on a different device/browser than where it was requested.
+          email = prompt("Please confirm the email address the sign-in link was sent to:");
+        }
+        if (email) {
+          auth.signInWithEmailLink(email.trim(), location.href)
+            .then(function (result) {
+              localStorage.removeItem("emailForSignIn");
+              return establishSession(result.user);
+            })
+            .catch(function (err) {
+              show("error", "That sign-in link didn't work: " + err.message);
+            });
+        }
+      }
+    });
+  </script>
+</body>
+</html>
