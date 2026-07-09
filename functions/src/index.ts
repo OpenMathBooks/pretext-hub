@@ -9,3 +9,4 @@ setGlobalOptions({ region: "us-central1", maxInstances: 10 });
 
 export { serveMaterials } from "./serveMaterials";
 export { sessionLogin, sessionLogout } from "./session";
+export { api } from "./api";

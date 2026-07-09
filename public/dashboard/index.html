@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dashboard — PreTeXt Hub</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; max-width: 46rem;
+           margin: 4rem auto; padding: 0 1.5rem; color: #1a1a2e; line-height: 1.6; }
+    h1 { font-size: 1.8rem; }
+    h2 { font-size: 1.25rem; margin-top: 2.5rem; }
+    p { color: #555; }
+    a { color: #2a5db0; }
+    header { display: flex; justify-content: space-between; align-items: baseline;
+             gap: 1rem; flex-wrap: wrap; }
+    .who { color: #777; font-size: 0.9rem; }
+    .card { border: 1px solid #ddd; border-radius: 8px; padding: 1rem 1.2rem;
+            margin: 1rem 0; }
+    .card h3 { margin: 0 0 0.2rem; font-size: 1.1rem; }
+    .card .bookid { color: #999; font-size: 0.85rem; }
+    details { margin-top: 0.8rem; }
+    summary { cursor: pointer; color: #2a5db0; }
+    ul.plain { list-style: none; padding: 0; }
+    ul.plain li { display: flex; justify-content: space-between; align-items: center;
+                  padding: 0.25rem 0; border-bottom: 1px solid #f0f0f0; }
+    button, input[type=email], input[type=text] {
+      font: inherit; padding: 0.4rem 0.8rem; border-radius: 6px; box-sizing: border-box;
+    }
+    input[type=email], input[type=text] { border: 1px solid #bbb; }
+    button { border: 1px solid #2a5db0; background: #2a5db0; color: white; cursor: pointer; }
+    button.subtle { background: white; color: #8b1a1a; border-color: #ccc;
+                    padding: 0.1rem 0.6rem; font-size: 0.85rem; }
+    form.inline { display: flex; gap: 0.5rem; margin-top: 0.6rem; flex-wrap: wrap; }
+    form.inline input { flex: 1; min-width: 12rem; }
+    .status { margin: 1rem 0; padding: 0.7rem 1rem; border-radius: 6px; display: none; }
+    .status.info  { display: block; background: #eef4ff; color: #1a3a6b; }
+    .status.error { display: block; background: #fdeaea; color: #8b1a1a; }
+    .muted { color: #999; font-size: 0.85rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Your books</h1>
+    <div class="who"><span id="who"></span> · <a href="/api/sessionLogout">Sign out</a></div>
+  </header>
+  <div id="status" class="status"></div>
+  <div id="books"></div>
+
+  <script>
+    // All state lives server-side; this page is a thin client over /api/**
+    // authenticated by the HttpOnly session cookie.
+    var statusEl = document.getElementById("status");
+    function show(kind, msg) { statusEl.className = "status " + kind; statusEl.textContent = msg; }
+    function clearStatus() { statusEl.className = "status"; }
+
+    function api(method, path, body) {
+      return fetch(path, {
+        method: method,
+        headers: body ? { "Content-Type": "application/json" } : {},
+        credentials: "same-origin",
+        body: body ? JSON.stringify(body) : undefined,
+      }).then(function (resp) {
+        if (resp.status === 401) {
+          location.assign("/signin/?next=" + encodeURIComponent(location.pathname));
+          throw new Error("signing in");
+        }
+        return resp.json().then(function (data) {
+          if (!resp.ok) throw new Error(data.error || ("HTTP " + resp.status));
+          return data;
+        });
+      });
+    }
+
+    function el(tag, attrs, children) {
+      var node = document.createElement(tag);
+      Object.keys(attrs || {}).forEach(function (k) {
+        if (k === "text") node.textContent = attrs[k];
+        else if (k.slice(0, 2) === "on") node.addEventListener(k.slice(2), attrs[k]);
+        else node.setAttribute(k, attrs[k]);
+      });
+      (children || []).forEach(function (c) { node.appendChild(c); });
+      return node;
+    }
+
+    // ---- Instructor management -----------------------------------------
+
+    function instructorSection(bookId) {
+      var list = el("ul", { class: "plain" });
+      var section = el("details", { ontoggle: function () { if (section.open) load(); } }, [
+        el("summary", { text: "Manage instructor access" }),
+        list,
+      ]);
+
+      function load() {
+        list.textContent = "Loading…";
+        api("GET", "/api/books/" + bookId + "/instructors").then(function (data) {
+          list.textContent = "";
+          if (data.instructors.length === 0) {
+            list.appendChild(el("li", {}, [el("span", { class: "muted", text: "No instructors yet." })]));
+          }
+          data.instructors.forEach(function (ins) {
+            list.appendChild(el("li", {}, [
+              el("span", { text: ins.email }),
+              el("button", { class: "subtle", text: "Remove", onclick: function () {
+                api("POST", "/api/books/" + bookId + "/instructors/remove", { email: ins.email })
+                  .then(load, function (err) { show("error", err.message); });
+              } }),
+            ]));
+          });
+        }, function (err) { list.textContent = ""; show("error", err.message); });
+      }
+
+      var input = el("input", { type: "email", placeholder: "instructor@school.edu", required: "" });
+      section.appendChild(el("form", { class: "inline", onsubmit: function (e) {
+        e.preventDefault();
+        clearStatus();
+        api("POST", "/api/books/" + bookId + "/instructors", { email: input.value })
+          .then(function () { input.value = ""; load(); },
+                function (err) { show("error", err.message); });
+      } }, [input, el("button", { type: "submit", text: "Add instructor" })]));
+
+      return section;
+    }
+
+    // ---- Book details editing ------------------------------------------
+
+    function settingsSection(book) {
+      var title = el("input", { type: "text", value: book.title || book.id });
+      var contact = el("input", { type: "email", placeholder: "contact email (optional)" });
+      var form = el("form", { class: "inline", onsubmit: function (e) {
+        e.preventDefault();
+        clearStatus();
+        api("PATCH", "/api/books/" + book.id,
+            { title: title.value, contactEmail: contact.value || null })
+          .then(function () { show("info", "Saved."); },
+                function (err) { show("error", err.message); });
+      } }, [title, contact, el("button", { type: "submit", text: "Save" })]);
+      // Show the current contact email once the book details load.
+      api("GET", "/api/books/" + book.id).then(function (data) {
+        if (data.contactEmail) contact.value = data.contactEmail;
+        if (data.title) title.value = data.title;
+      });
+      return el("details", {}, [el("summary", { text: "Book settings" }), form]);
+    }
+
+    // ---- Publishing (Phase 5) --------------------------------------------
+    //
+    // Uploads go straight from the browser to Cloud Storage via short-lived
+    // signed URLs minted by the API; nothing is live until publish/finish
+    // flips the book's currentBuilds pointer.
+
+    function uploadAll(urls, fileByPath, progress) {
+      var paths = Object.keys(urls);
+      var total = paths.length;
+      var done = 0, failed = [];
+      var CONCURRENCY = 4;
+      function next() {
+        var path = paths.shift();
+        if (!path) return Promise.resolve();
+        var f = fileByPath[path];
+        return fetch(urls[path], {
+          method: "PUT",
+          headers: { "Content-Type": f.type || "application/octet-stream" },
+          body: f,
+        }).then(function (resp) {
+          if (!resp.ok) failed.push(path);
+        }, function () { failed.push(path); }).then(function () {
+          done++;
+          progress("Uploading… " + done + "/" + total + " files");
+          return next();
+        });
+      }
+      var workers = [];
+      for (var i = 0; i < CONCURRENCY; i++) workers.push(next());
+      return Promise.all(workers).then(function () { return failed; });
+    }
+
+    function signInBatches(signUrl, extra, entries) {
+      // The API caps sign requests at 500 paths; stay well under it.
+      var BATCH = 100;
+      var batches = [];
+      for (var i = 0; i < entries.length; i += BATCH) batches.push(entries.slice(i, i + BATCH));
+      var urls = {};
+      return batches.reduce(function (chain, batch) {
+        return chain.then(function () {
+          var body = Object.assign({}, extra, { files: batch.map(function (e) {
+            return { path: e.path, contentType: e.file.type || "application/octet-stream" };
+          }) });
+          return api("POST", signUrl, body).then(function (data) {
+            Object.assign(urls, data.urls);
+          });
+        });
+      }, Promise.resolve()).then(function () { return urls; });
+    }
+
+    function publishSection(bookId) {
+      var slotInput = el("input", { type: "text", placeholder: "slot, e.g. solutions" });
+      var dirInput = el("input", { type: "file" });
+      dirInput.setAttribute("webkitdirectory", "");
+      var progress = el("div", { class: "muted" });
+      function setProgress(msg) { progress.textContent = msg; }
+
+      var form = el("form", { class: "inline", onsubmit: function (e) {
+        e.preventDefault();
+        clearStatus();
+        var slot = slotInput.value.trim().toLowerCase();
+        var files = Array.prototype.slice.call(dirInput.files);
+        if (!slot || files.length === 0) {
+          show("error", "Pick a slot name and the folder containing the built HTML.");
+          return;
+        }
+        // webkitRelativePath includes the picked folder itself; strip it so
+        // index.html sits at the build root.
+        var entries = files.map(function (f) {
+          return { path: f.webkitRelativePath.split("/").slice(1).join("/"), file: f };
+        }).filter(function (e) { return e.path !== ""; });
+        if (!entries.some(function (e) { return e.path === "index.html"; })) {
+          show("error", "That folder has no index.html at its top level — pick the build output folder.");
+          return;
+        }
+
+        var buildId, fileByPath = {};
+        entries.forEach(function (e) { fileByPath[e.path] = e.file; });
+        setProgress("Starting…");
+        api("POST", "/api/books/" + bookId + "/publish/start", { slot: slot })
+          .then(function (data) {
+            buildId = data.buildId;
+            setProgress("Requesting upload URLs…");
+            return signInBatches("/api/books/" + bookId + "/publish/sign",
+                                 { slot: slot, buildId: buildId }, entries);
+          })
+          .then(function (urls) { return uploadAll(urls, fileByPath, setProgress); })
+          .then(function (failed) {
+            if (failed.length > 0) {
+              throw new Error(failed.length + " files failed to upload; nothing was published. Try again.");
+            }
+            setProgress("Activating…");
+            return api("POST", "/api/books/" + bookId + "/publish/finish",
+                       { slot: slot, buildId: buildId });
+          })
+          .then(function () {
+            setProgress("");
+            show("info", "Published " + entries.length + " files to “" + slot + "”.");
+            dirInput.value = "";
+          }, function (err) { setProgress(""); show("error", err.message); });
+      } }, [slotInput, dirInput, el("button", { type: "submit", text: "Publish" })]);
+
+      return el("details", {}, [
+        el("summary", { text: "Publish a build" }),
+        el("p", { class: "muted", text: "Choose a slot (its URL will be /b/" + bookId +
+          "/⟨slot⟩/) and select the folder of built HTML. The new build goes live only after every file uploads." }),
+        form,
+        progress,
+      ]);
+    }
+
+    function filesSection(bookId) {
+      var list = el("ul", { class: "plain" });
+      var section = el("details", { ontoggle: function () { if (section.open) load(); } }, [
+        el("summary", { text: "Standalone files" }),
+        el("p", { class: "muted", text: "Individual files (PDFs, notebooks, …) served at /b/" + bookId + "/files/⟨name⟩." }),
+        list,
+      ]);
+
+      function load() {
+        list.textContent = "Loading…";
+        api("GET", "/api/books/" + bookId).then(function (book) {
+          list.textContent = "";
+          if (book.files.length === 0) {
+            list.appendChild(el("li", {}, [el("span", { class: "muted", text: "No files yet." })]));
+          }
+          book.files.forEach(function (f) {
+            list.appendChild(el("li", {}, [
+              el("a", { href: "/b/" + bookId + "/files/" + f.name, text: f.name }),
+              el("button", { class: "subtle", text: "Delete", onclick: function () {
+                api("POST", "/api/books/" + bookId + "/files/delete", { path: f.name })
+                  .then(load, function (err) { show("error", err.message); });
+              } }),
+            ]));
+          });
+        }, function (err) { list.textContent = ""; show("error", err.message); });
+      }
+
+      var fileInput = el("input", { type: "file", multiple: "" });
+      section.appendChild(el("form", { class: "inline", onsubmit: function (e) {
+        e.preventDefault();
+        clearStatus();
+        var files = Array.prototype.slice.call(fileInput.files);
+        if (files.length === 0) return;
+        var entries = files.map(function (f) { return { path: f.name, file: f }; });
+        var fileByPath = {};
+        entries.forEach(function (en) { fileByPath[en.path] = en.file; });
+        signInBatches("/api/books/" + bookId + "/files/sign", {}, entries)
+          .then(function (urls) { return uploadAll(urls, fileByPath, function () {}); })
+          .then(function (failed) {
+            if (failed.length > 0) throw new Error(failed.length + " files failed to upload.");
+            fileInput.value = "";
+            load();
+          }, function (err) { show("error", err.message); });
+      } }, [fileInput, el("button", { type: "submit", text: "Upload files" })]));
+
+      return section;
+    }
+
+    // ---- Page assembly ---------------------------------------------------
+
+    function bookCard(book) {
+      return el("div", { class: "card" }, [
+        el("h3", {}, [el("a", { href: "/book/" + book.id, text: book.title || book.id })]),
+        el("div", { class: "bookid", text: "/book/" + book.id }),
+        instructorSection(book.id),
+        publishSection(book.id),
+        filesSection(book.id),
+        settingsSection(book),
+      ]);
+    }
+
+    api("GET", "/api/me").then(function (me) {
+      document.getElementById("who").textContent = me.email || "";
+      var booksEl = document.getElementById("books");
+
+      if (me.authorBooks.length === 0 && !me.admin) {
+        booksEl.appendChild(el("p", { text: me.instructorBooks.length > 0
+          ? "You have instructor access to the books below. Authors manage their own books here."
+          : "No books are associated with your account yet. If you're an author, ask the site admin to add you to your book." }));
+      }
+      me.authorBooks.forEach(function (b) { booksEl.appendChild(bookCard(b)); });
+
+      if (me.instructorBooks.length > 0) {
+        booksEl.appendChild(el("h2", { text: "Books you can access" }));
+        me.instructorBooks.forEach(function (b) {
+          booksEl.appendChild(el("p", {}, [el("a", { href: "/book/" + b.id, text: b.title || b.id })]));
+        });
+      }
+
+      if (me.admin) renderAdmin(booksEl, me);
+    }, function (err) { show("error", err.message); });
+
+    // ---- Admin section ---------------------------------------------------
+
+    function renderAdmin(container, me) {
+      container.appendChild(el("h2", { text: "Admin: all books" }));
+
+      var idInput = el("input", { type: "text", placeholder: "book-id" });
+      var titleInput = el("input", { type: "text", placeholder: "Title" });
+      var authorsInput = el("input", { type: "text", placeholder: "author emails, comma-separated" });
+      var listEl = el("div", {});
+
+      container.appendChild(el("form", { class: "inline", onsubmit: function (e) {
+        e.preventDefault();
+        clearStatus();
+        api("POST", "/api/admin/books", {
+          id: idInput.value,
+          title: titleInput.value,
+          authorEmails: authorsInput.value.split(",").map(function (s) { return s.trim(); })
+            .filter(function (s) { return s !== ""; }),
+        }).then(function () {
+          idInput.value = titleInput.value = authorsInput.value = "";
+          loadAll();
+        }, function (err) { show("error", err.message); });
+      } }, [idInput, titleInput, authorsInput, el("button", { type: "submit", text: "Create book" })]));
+
+      container.appendChild(listEl);
+
+      function adminCard(book) {
+        var authors = el("input", { type: "text", value: book.authorEmails.join(", ") });
+        var card = bookCard(book);
+        card.appendChild(el("details", {}, [
+          el("summary", { text: "Authors (admin)" }),
+          el("form", { class: "inline", onsubmit: function (e) {
+            e.preventDefault();
+            clearStatus();
+            api("PATCH", "/api/books/" + book.id, {
+              authorEmails: authors.value.split(",").map(function (s) { return s.trim(); })
+                .filter(function (s) { return s !== ""; }),
+            }).then(function () { show("info", "Authors updated."); },
+                    function (err) { show("error", err.message); });
+          } }, [authors, el("button", { type: "submit", text: "Save authors" })]),
+        ]));
+        return card;
+      }
+
+      function loadAll() {
+        api("GET", "/api/admin/books").then(function (data) {
+          listEl.textContent = "";
+          var mine = new Set(me.authorBooks.map(function (b) { return b.id; }));
+          data.books.forEach(function (b) {
+            // Books already shown under "Your books" get only the admin extras
+            // skipped; render the rest with full management cards.
+            if (!mine.has(b.id)) listEl.appendChild(adminCard(b));
+          });
+          if (listEl.children.length === 0) {
+            listEl.appendChild(el("p", { class: "muted", text: "No other books." }));
+          }
+        }, function (err) { show("error", err.message); });
+      }
+      loadAll();
+    }
+  </script>
+</body>
+</html>

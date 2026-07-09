@@ -6,6 +6,7 @@ import type { DecodedIdToken } from "firebase-admin/auth";
 /** Book metadata needed per request (fetched once, cached per instance). */
 export interface BookInfo {
   exists: boolean;
+  title: string;
   authorEmails: string[];
   contactEmail: string | null;
   /** buildSlot -> timestamp directory of the live build, e.g. { solutions: "2026-07-01T..." } */
@@ -33,14 +34,27 @@ export async function getBook(bookId: string): Promise<BookInfo> {
   const value: BookInfo = snap.exists && data
     ? {
         exists: true,
+        title: (data.title ?? bookId) as string,
         authorEmails: ((data.authorEmails ?? []) as string[]).map(normalizeEmail),
         contactEmail: (data.contactEmail ?? null) as string | null,
         currentBuilds: (data.currentBuilds ?? {}) as Record<string, string>,
       }
-    : { exists: false, authorEmails: [], contactEmail: null, currentBuilds: {} };
+    : { exists: false, title: "", authorEmails: [], contactEmail: null, currentBuilds: {} };
 
   bookCache.set(bookId, { value, expires: Date.now() + TTL_MS });
   return value;
+}
+
+/**
+ * Drop cached state for a book on THIS instance. Called after the API
+ * mutates a book so the writer sees their change immediately; other
+ * instances converge within TTL_MS.
+ */
+export function invalidateBook(bookId: string): void {
+  bookCache.delete(bookId);
+  for (const key of decisionCache.keys()) {
+    if (key.endsWith(`:${bookId}`)) decisionCache.delete(key);
+  }
 }
 
 /** Cached wrapper — the actual decision logic lives in decideAccess below. */
