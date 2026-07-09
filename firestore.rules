@@ -1,8 +1,10 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Locked down for Phase 0/1 — the gatekeeper function uses the Admin SDK
-    // (bypasses rules). Real author/instructor rules land in Phase 2.
+    // Deny-all is permanent, not a placeholder: browsers hold only the
+    // HttpOnly __session cookie (no Firebase SDK auth), so they can never
+    // talk to Firestore directly. All reads/writes go through the /api/**
+    // and /b/** functions, which use the Admin SDK and bypass these rules.
     match /{document=**} {
       allow read, write: if false;
     }

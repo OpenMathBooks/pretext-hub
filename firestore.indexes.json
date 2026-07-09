@@ -47,5 +47,16 @@
   //   },
   // ]
   "indexes": [],
-  "fieldOverrides": []
+  "fieldOverrides": [
+    // /api/me finds an instructor's books with a collection-group query on
+    // instructors.email; single-field collection-group indexes are opt-in.
+    {
+      "collectionGroup": "instructors",
+      "fieldPath": "email",
+      "indexes": [
+        { "order": "ASCENDING", "queryScope": "COLLECTION" },
+        { "order": "ASCENDING", "queryScope": "COLLECTION_GROUP" }
+      ]
+    }
+  ]
 }

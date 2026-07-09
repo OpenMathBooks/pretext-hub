@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dashboard — PreTeXt Hub</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; max-width: 46rem;
+           margin: 4rem auto; padding: 0 1.5rem; color: #1a1a2e; line-height: 1.6; }
+    h1 { font-size: 1.8rem; }
+    h2 { font-size: 1.25rem; margin-top: 2.5rem; }
+    p { color: #555; }
+    a { color: #2a5db0; }
+    header { display: flex; justify-content: space-between; align-items: baseline;
+             gap: 1rem; flex-wrap: wrap; }
+    .who { color: #777; font-size: 0.9rem; }
+    .card { border: 1px solid #ddd; border-radius: 8px; padding: 1rem 1.2rem;
+            margin: 1rem 0; }
+    .card h3 { margin: 0 0 0.2rem; font-size: 1.1rem; }
+    .card .bookid { color: #999; font-size: 0.85rem; }
+    details { margin-top: 0.8rem; }
+    summary { cursor: pointer; color: #2a5db0; }
+    ul.plain { list-style: none; padding: 0; }
+    ul.plain li { display: flex; justify-content: space-between; align-items: center;
+                  padding: 0.25rem 0; border-bottom: 1px solid #f0f0f0; }
+    button, input[type=email], input[type=text] {
+      font: inherit; padding: 0.4rem 0.8rem; border-radius: 6px; box-sizing: border-box;
+    }
+    input[type=email], input[type=text] { border: 1px solid #bbb; }
+    button { border: 1px solid #2a5db0; background: #2a5db0; color: white; cursor: pointer; }
+    button.subtle { background: white; color: #8b1a1a; border-color: #ccc;
+                    padding: 0.1rem 0.6rem; font-size: 0.85rem; }
+    form.inline { display: flex; gap: 0.5rem; margin-top: 0.6rem; flex-wrap: wrap; }
+    form.inline input { flex: 1; min-width: 12rem; }
+    .status { margin: 1rem 0; padding: 0.7rem 1rem; border-radius: 6px; display: none; }
+    .status.info  { display: block; background: #eef4ff; color: #1a3a6b; }
+    .status.error { display: block; background: #fdeaea; color: #8b1a1a; }
+    .muted { color: #999; font-size: 0.85rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Your books</h1>
+    <div class="who"><span id="who"></span> · <a href="/api/sessionLogout">Sign out</a></div>
+  </header>
+  <div id="status" class="status"></div>
+  <div id="books"></div>
+
+  <script>
+    // All state lives server-side; this page is a thin client over /api/**
+    // authenticated by the HttpOnly session cookie.
+    var statusEl = document.getElementById("status");
+    function show(kind, msg) { statusEl.className = "status " + kind; statusEl.textContent = msg; }
+    function clearStatus() { statusEl.className = "status"; }
+
+    function api(method, path, body) {
+      return fetch(path, {
+        method: method,
+        headers: body ? { "Content-Type": "application/json" } : {},
+        credentials: "same-origin",
+        body: body ? JSON.stringify(body) : undefined,
+      }).then(function (resp) {
+        if (resp.status === 401) {
+          location.assign("/signin/?next=" + encodeURIComponent(location.pathname));
+          throw new Error("signing in");
+        }
+        return resp.json().then(function (data) {
+          if (!resp.ok) throw new Error(data.error || ("HTTP " + resp.status));
+          return data;
+        });
+      });
+    }
+
+    function el(tag, attrs, children) {
+      var node = document.createElement(tag);
+      Object.keys(attrs || {}).forEach(function (k) {
+        if (k === "text") node.textContent = attrs[k];
+        else if (k.slice(0, 2) === "on") node.addEventListener(k.slice(2), attrs[k]);
+        else node.setAttribute(k, attrs[k]);
+      });
+      (children || []).forEach(function (c) { node.appendChild(c); });
+      return node;
+    }
+
+    // ---- Instructor management -----------------------------------------
+
+    function instructorSection(bookId) {
+      var list = el("ul", { class: "plain" });
+      var section = el("details", { ontoggle: function () { if (section.open) load(); } }, [
+        el("summary", { text: "Manage instructor access" }),
+        list,
+      ]);
+
+      function load() {
+        list.textContent = "Loading…";
+        api("GET", "/api/books/" + bookId + "/instructors").then(function (data) {
+          list.textContent = "";
+          if (data.instructors.length === 0) {
+            list.appendChild(el("li", {}, [el("span", { class: "muted", text: "No instructors yet." })]));
+          }
+          data.instructors.forEach(function (ins) {
+            list.appendChild(el("li", {}, [
+              el("span", { text: ins.email }),
+              el("button", { class: "subtle", text: "Remove", onclick: function () {
+                api("POST", "/api/books/" + bookId + "/instructors/remove", { email: ins.email })
+                  .then(load, function (err) { show("error", err.message); });
+              } }),
+            ]));
+          });
+        }, function (err) { list.textContent = ""; show("error", err.message); });
+      }
+
+      var input = el("input", { type: "email", placeholder: "instructor@school.edu", required: "" });
+      section.appendChild(el("form", { class: "inline", onsubmit: function (e) {
+        e.preventDefault();
+        clearStatus();
+        api("POST", "/api/books/" + bookId + "/instructors", { email: input.value })
+          .then(function () { input.value = ""; load(); },
+                function (err) { show("error", err.message); });
+      } }, [input, el("button", { type: "submit", text: "Add instructor" })]));
+
+      return section;
+    }
+
+    // ---- Book details editing ------------------------------------------
+
+    function settingsSection(book) {
+      var title = el("input", { type: "text", value: book.title || book.id });
+      var contact = el("input", { type: "email", placeholder: "contact email (optional)" });
+      var form = el("form", { class: "inline", onsubmit: function (e) {
+        e.preventDefault();
+        clearStatus();
+        api("PATCH", "/api/books/" + book.id,
+            { title: title.value, contactEmail: contact.value || null })
+          .then(function () { show("info", "Saved."); },
+                function (err) { show("error", err.message); });
+      } }, [title, contact, el("button", { type: "submit", text: "Save" })]);
+      // Show the current contact email once the book details load.
+      api("GET", "/api/books/" + book.id).then(function (data) {
+        if (data.contactEmail) contact.value = data.contactEmail;
+        if (data.title) title.value = data.title;
+      });
+      return el("details", {}, [el("summary", { text: "Book settings" }), form]);
+    }
+
+    // ---- Page assembly ---------------------------------------------------
+
+    function bookCard(book) {
+      return el("div", { class: "card" }, [
+        el("h3", {}, [el("a", { href: "/book/" + book.id, text: book.title || book.id })]),
+        el("div", { class: "bookid", text: "/book/" + book.id }),
+        instructorSection(book.id),
+        settingsSection(book),
+      ]);
+    }
+
+    api("GET", "/api/me").then(function (me) {
+      document.getElementById("who").textContent = me.email || "";
+      var booksEl = document.getElementById("books");
+
+      if (me.authorBooks.length === 0 && !me.admin) {
+        booksEl.appendChild(el("p", { text: me.instructorBooks.length > 0
+          ? "You have instructor access to the books below. Authors manage their own books here."
+          : "No books are associated with your account yet. If you're an author, ask the site admin to add you to your book." }));
+      }
+      me.authorBooks.forEach(function (b) { booksEl.appendChild(bookCard(b)); });
+
+      if (me.instructorBooks.length > 0) {
+        booksEl.appendChild(el("h2", { text: "Books you can access" }));
+        me.instructorBooks.forEach(function (b) {
+          booksEl.appendChild(el("p", {}, [el("a", { href: "/book/" + b.id, text: b.title || b.id })]));
+        });
+      }
+    }, function (err) { show("error", err.message); });
+  </script>
+</body>
+</html>
