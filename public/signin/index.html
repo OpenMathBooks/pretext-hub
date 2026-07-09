@@ -50,9 +50,11 @@
       function show(kind, msg) { statusEl.className = kind; statusEl.textContent = msg; }
 
       // Only ever redirect within this site (prevents open-redirect abuse).
+      // Backslashes are rejected too: browsers normalize /\ to //, which
+      // would make the URL protocol-relative and escape the origin.
       var params = new URLSearchParams(location.search);
       var next = params.get("next") || "/";
-      if (!next.startsWith("/") || next.startsWith("//")) next = "/";
+      if (!next.startsWith("/") || next.startsWith("//") || next.includes("\\")) next = "/";
 
       function establishSession(user) {
         show("info", "Signing you in…");

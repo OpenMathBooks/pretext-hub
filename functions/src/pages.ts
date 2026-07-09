@@ -3,6 +3,16 @@ import type { Response } from "express";
 // Even error pages must be Cache-Control: private — Hosting's CDN sits in
 // front of every response from this function.
 
+/** Every dynamic value interpolated into page HTML must pass through here. */
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function page(title: string, body: string): string {
   return `<!DOCTYPE html>
 <html lang="en">
@@ -38,8 +48,9 @@ export function deniedPage(
   res: Response,
   opts: { email: string; bookId: string; contactEmail: string | null }
 ): void {
-  const contact = opts.contactEmail
-    ? `contact <a href="mailto:${opts.contactEmail}">${opts.contactEmail}</a> to request access`
+  const contactEmail = opts.contactEmail ? escapeHtml(opts.contactEmail) : null;
+  const contact = contactEmail
+    ? `contact <a href="mailto:${contactEmail}">${contactEmail}</a> to request access`
     : "contact the book's author to request access";
   res
     .status(403)
@@ -48,7 +59,7 @@ export function deniedPage(
     .send(
       page(
         "Access needed",
-        `<p>You're signed in as <strong>${opts.email}</strong>, which isn't on the
+        `<p>You're signed in as <strong>${escapeHtml(opts.email)}</strong>, which isn't on the
          instructor list for this book. If you're an instructor, ${contact} —
          mention the email address above.</p>
          <p>Signed in with the wrong account? <a href="/api/sessionLogout">Sign out</a>
