@@ -6,6 +6,7 @@ import { getStorage } from "firebase-admin/storage";
 import { normalizeEmail } from "./utils";
 import { invalidateBook } from "./access";
 import { requireBookRole, jsonBody } from "./api";
+import { parseEmailList } from "./apiAdmin";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_TITLE_LEN = 200;
@@ -141,6 +142,19 @@ export async function handlePatchBook(
       res.status(400).json({ error: "invalid contactEmail" });
       return;
     }
+  }
+  if ("authorEmails" in body) {
+    // Changing who counts as an author is an admin action, not an author one.
+    if (claims.admin !== true) {
+      res.status(403).json({ error: "only admins can change authors" });
+      return;
+    }
+    const authorEmails = parseEmailList(body.authorEmails);
+    if (authorEmails === null) {
+      res.status(400).json({ error: "invalid authorEmails" });
+      return;
+    }
+    updates.authorEmails = authorEmails;
   }
   if (Object.keys(updates).length === 0) {
     res.status(400).json({ error: "nothing to update" });

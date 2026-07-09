@@ -15,6 +15,7 @@ import {
   handleAddInstructor,
   handleRemoveInstructor,
 } from "./apiBooks";
+import { handleAdminListBooks, handleAdminCreateBook } from "./apiAdmin";
 
 const BOOK_ID_RE = /^[a-z0-9_-]{1,60}$/;
 
@@ -61,6 +62,11 @@ async function route(req: Request, res: Response, claims: DecodedIdToken): Promi
 
   if (path === "/api/me" && method === "GET") {
     return handleMe(req, res, claims);
+  }
+
+  if (path === "/api/admin/books") {
+    if (method === "GET") return handleAdminListBooks(req, res, claims);
+    if (method === "POST") return handleAdminCreateBook(req, res, claims);
   }
 
   const bookMatch = path.match(/^\/api\/books\/([^/]+)(\/.*)?$/);

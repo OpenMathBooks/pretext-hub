@@ -171,7 +171,70 @@
           booksEl.appendChild(el("p", {}, [el("a", { href: "/book/" + b.id, text: b.title || b.id })]));
         });
       }
+
+      if (me.admin) renderAdmin(booksEl, me);
     }, function (err) { show("error", err.message); });
+
+    // ---- Admin section ---------------------------------------------------
+
+    function renderAdmin(container, me) {
+      container.appendChild(el("h2", { text: "Admin: all books" }));
+
+      var idInput = el("input", { type: "text", placeholder: "book-id" });
+      var titleInput = el("input", { type: "text", placeholder: "Title" });
+      var authorsInput = el("input", { type: "text", placeholder: "author emails, comma-separated" });
+      var listEl = el("div", {});
+
+      container.appendChild(el("form", { class: "inline", onsubmit: function (e) {
+        e.preventDefault();
+        clearStatus();
+        api("POST", "/api/admin/books", {
+          id: idInput.value,
+          title: titleInput.value,
+          authorEmails: authorsInput.value.split(",").map(function (s) { return s.trim(); })
+            .filter(function (s) { return s !== ""; }),
+        }).then(function () {
+          idInput.value = titleInput.value = authorsInput.value = "";
+          loadAll();
+        }, function (err) { show("error", err.message); });
+      } }, [idInput, titleInput, authorsInput, el("button", { type: "submit", text: "Create book" })]));
+
+      container.appendChild(listEl);
+
+      function adminCard(book) {
+        var authors = el("input", { type: "text", value: book.authorEmails.join(", ") });
+        var card = bookCard(book);
+        card.appendChild(el("details", {}, [
+          el("summary", { text: "Authors (admin)" }),
+          el("form", { class: "inline", onsubmit: function (e) {
+            e.preventDefault();
+            clearStatus();
+            api("PATCH", "/api/books/" + book.id, {
+              authorEmails: authors.value.split(",").map(function (s) { return s.trim(); })
+                .filter(function (s) { return s !== ""; }),
+            }).then(function () { show("info", "Authors updated."); },
+                    function (err) { show("error", err.message); });
+          } }, [authors, el("button", { type: "submit", text: "Save authors" })]),
+        ]));
+        return card;
+      }
+
+      function loadAll() {
+        api("GET", "/api/admin/books").then(function (data) {
+          listEl.textContent = "";
+          var mine = new Set(me.authorBooks.map(function (b) { return b.id; }));
+          data.books.forEach(function (b) {
+            // Books already shown under "Your books" get only the admin extras
+            // skipped; render the rest with full management cards.
+            if (!mine.has(b.id)) listEl.appendChild(adminCard(b));
+          });
+          if (listEl.children.length === 0) {
+            listEl.appendChild(el("p", { class: "muted", text: "No other books." }));
+          }
+        }, function (err) { show("error", err.message); });
+      }
+      loadAll();
+    }
   </script>
 </body>
 </html>
