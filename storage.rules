@@ -1,8 +1,10 @@
 rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
-    // Locked down for Phase 0/1 — all materials reads go through the
-    // gatekeeper function (Admin SDK). Author upload rules land in Phase 5.
+    // Deny-all is permanent, not a placeholder: reads go through the
+    // serveMaterials gatekeeper (Admin SDK) and author uploads use
+    // short-lived signed URLs minted by /api/**/publish and /api/**/files —
+    // both bypass these rules. No client ever holds Storage SDK credentials.
     match /{allPaths=**} {
       allow read, write: if false;
     }

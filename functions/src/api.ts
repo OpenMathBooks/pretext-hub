@@ -16,6 +16,13 @@ import {
   handleRemoveInstructor,
 } from "./apiBooks";
 import { handleAdminListBooks, handleAdminCreateBook } from "./apiAdmin";
+import {
+  handlePublishStart,
+  handlePublishSign,
+  handlePublishFinish,
+  handleFilesSign,
+  handleFilesDelete,
+} from "./apiPublish";
 
 const BOOK_ID_RE = /^[a-z0-9_-]{1,60}$/;
 
@@ -87,6 +94,13 @@ async function route(req: Request, res: Response, claims: DecodedIdToken): Promi
     }
     if (sub === "/instructors/remove" && method === "POST") {
       return handleRemoveInstructor(req, res, claims, bookId);
+    }
+    if (method === "POST") {
+      if (sub === "/publish/start") return handlePublishStart(req, res, claims, bookId);
+      if (sub === "/publish/sign") return handlePublishSign(req, res, claims, bookId);
+      if (sub === "/publish/finish") return handlePublishFinish(req, res, claims, bookId);
+      if (sub === "/files/sign") return handleFilesSign(req, res, claims, bookId);
+      if (sub === "/files/delete") return handleFilesDelete(req, res, claims, bookId);
     }
   }
 

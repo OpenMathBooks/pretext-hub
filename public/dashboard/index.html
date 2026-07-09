@@ -143,6 +143,165 @@
       return el("details", {}, [el("summary", { text: "Book settings" }), form]);
     }
 
+    // ---- Publishing (Phase 5) --------------------------------------------
+    //
+    // Uploads go straight from the browser to Cloud Storage via short-lived
+    // signed URLs minted by the API; nothing is live until publish/finish
+    // flips the book's currentBuilds pointer.
+
+    function uploadAll(urls, fileByPath, progress) {
+      var paths = Object.keys(urls);
+      var total = paths.length;
+      var done = 0, failed = [];
+      var CONCURRENCY = 4;
+      function next() {
+        var path = paths.shift();
+        if (!path) return Promise.resolve();
+        var f = fileByPath[path];
+        return fetch(urls[path], {
+          method: "PUT",
+          headers: { "Content-Type": f.type || "application/octet-stream" },
+          body: f,
+        }).then(function (resp) {
+          if (!resp.ok) failed.push(path);
+        }, function () { failed.push(path); }).then(function () {
+          done++;
+          progress("Uploading… " + done + "/" + total + " files");
+          return next();
+        });
+      }
+      var workers = [];
+      for (var i = 0; i < CONCURRENCY; i++) workers.push(next());
+      return Promise.all(workers).then(function () { return failed; });
+    }
+
+    function signInBatches(signUrl, extra, entries) {
+      // The API caps sign requests at 500 paths; stay well under it.
+      var BATCH = 100;
+      var batches = [];
+      for (var i = 0; i < entries.length; i += BATCH) batches.push(entries.slice(i, i + BATCH));
+      var urls = {};
+      return batches.reduce(function (chain, batch) {
+        return chain.then(function () {
+          var body = Object.assign({}, extra, { files: batch.map(function (e) {
+            return { path: e.path, contentType: e.file.type || "application/octet-stream" };
+          }) });
+          return api("POST", signUrl, body).then(function (data) {
+            Object.assign(urls, data.urls);
+          });
+        });
+      }, Promise.resolve()).then(function () { return urls; });
+    }
+
+    function publishSection(bookId) {
+      var slotInput = el("input", { type: "text", placeholder: "slot, e.g. solutions" });
+      var dirInput = el("input", { type: "file" });
+      dirInput.setAttribute("webkitdirectory", "");
+      var progress = el("div", { class: "muted" });
+      function setProgress(msg) { progress.textContent = msg; }
+
+      var form = el("form", { class: "inline", onsubmit: function (e) {
+        e.preventDefault();
+        clearStatus();
+        var slot = slotInput.value.trim().toLowerCase();
+        var files = Array.prototype.slice.call(dirInput.files);
+        if (!slot || files.length === 0) {
+          show("error", "Pick a slot name and the folder containing the built HTML.");
+          return;
+        }
+        // webkitRelativePath includes the picked folder itself; strip it so
+        // index.html sits at the build root.
+        var entries = files.map(function (f) {
+          return { path: f.webkitRelativePath.split("/").slice(1).join("/"), file: f };
+        }).filter(function (e) { return e.path !== ""; });
+        if (!entries.some(function (e) { return e.path === "index.html"; })) {
+          show("error", "That folder has no index.html at its top level — pick the build output folder.");
+          return;
+        }
+
+        var buildId, fileByPath = {};
+        entries.forEach(function (e) { fileByPath[e.path] = e.file; });
+        setProgress("Starting…");
+        api("POST", "/api/books/" + bookId + "/publish/start", { slot: slot })
+          .then(function (data) {
+            buildId = data.buildId;
+            setProgress("Requesting upload URLs…");
+            return signInBatches("/api/books/" + bookId + "/publish/sign",
+                                 { slot: slot, buildId: buildId }, entries);
+          })
+          .then(function (urls) { return uploadAll(urls, fileByPath, setProgress); })
+          .then(function (failed) {
+            if (failed.length > 0) {
+              throw new Error(failed.length + " files failed to upload; nothing was published. Try again.");
+            }
+            setProgress("Activating…");
+            return api("POST", "/api/books/" + bookId + "/publish/finish",
+                       { slot: slot, buildId: buildId });
+          })
+          .then(function () {
+            setProgress("");
+            show("info", "Published " + entries.length + " files to “" + slot + "”.");
+            dirInput.value = "";
+          }, function (err) { setProgress(""); show("error", err.message); });
+      } }, [slotInput, dirInput, el("button", { type: "submit", text: "Publish" })]);
+
+      return el("details", {}, [
+        el("summary", { text: "Publish a build" }),
+        el("p", { class: "muted", text: "Choose a slot (its URL will be /b/" + bookId +
+          "/⟨slot⟩/) and select the folder of built HTML. The new build goes live only after every file uploads." }),
+        form,
+        progress,
+      ]);
+    }
+
+    function filesSection(bookId) {
+      var list = el("ul", { class: "plain" });
+      var section = el("details", { ontoggle: function () { if (section.open) load(); } }, [
+        el("summary", { text: "Standalone files" }),
+        el("p", { class: "muted", text: "Individual files (PDFs, notebooks, …) served at /b/" + bookId + "/files/⟨name⟩." }),
+        list,
+      ]);
+
+      function load() {
+        list.textContent = "Loading…";
+        api("GET", "/api/books/" + bookId).then(function (book) {
+          list.textContent = "";
+          if (book.files.length === 0) {
+            list.appendChild(el("li", {}, [el("span", { class: "muted", text: "No files yet." })]));
+          }
+          book.files.forEach(function (f) {
+            list.appendChild(el("li", {}, [
+              el("a", { href: "/b/" + bookId + "/files/" + f.name, text: f.name }),
+              el("button", { class: "subtle", text: "Delete", onclick: function () {
+                api("POST", "/api/books/" + bookId + "/files/delete", { path: f.name })
+                  .then(load, function (err) { show("error", err.message); });
+              } }),
+            ]));
+          });
+        }, function (err) { list.textContent = ""; show("error", err.message); });
+      }
+
+      var fileInput = el("input", { type: "file", multiple: "" });
+      section.appendChild(el("form", { class: "inline", onsubmit: function (e) {
+        e.preventDefault();
+        clearStatus();
+        var files = Array.prototype.slice.call(fileInput.files);
+        if (files.length === 0) return;
+        var entries = files.map(function (f) { return { path: f.name, file: f }; });
+        var fileByPath = {};
+        entries.forEach(function (en) { fileByPath[en.path] = en.file; });
+        signInBatches("/api/books/" + bookId + "/files/sign", {}, entries)
+          .then(function (urls) { return uploadAll(urls, fileByPath, function () {}); })
+          .then(function (failed) {
+            if (failed.length > 0) throw new Error(failed.length + " files failed to upload.");
+            fileInput.value = "";
+            load();
+          }, function (err) { show("error", err.message); });
+      } }, [fileInput, el("button", { type: "submit", text: "Upload files" })]));
+
+      return section;
+    }
+
     // ---- Page assembly ---------------------------------------------------
 
     function bookCard(book) {
@@ -150,6 +309,8 @@
         el("h3", {}, [el("a", { href: "/book/" + book.id, text: book.title || book.id })]),
         el("div", { class: "bookid", text: "/book/" + book.id }),
         instructorSection(book.id),
+        publishSection(book.id),
+        filesSection(book.id),
         settingsSection(book),
       ]);
     }
