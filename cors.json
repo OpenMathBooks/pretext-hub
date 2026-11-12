@@ -1,0 +1,12 @@
+[
+  {
+    "origin": [
+      "https://pretext-hub.web.app",
+      "https://pretext-hub.firebaseapp.com",
+      "https://instructors.openmathbooks.org"
+    ],
+    "method": ["PUT"],
+    "responseHeader": ["Content-Type"],
+    "maxAgeSeconds": 3600
+  }
+]
