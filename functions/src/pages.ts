@@ -19,7 +19,7 @@ function page(title: string, body: string): string {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>${title} — PreTeXt Hub</title>
+  <title>${title} — OMB Instructors</title>
   <style>
     body { font-family: system-ui, -apple-system, sans-serif; max-width: 40rem;
            margin: 15vh auto; padding: 0 1.5rem; color: #1a1a2e; line-height: 1.6; }
@@ -31,7 +31,7 @@ function page(title: string, body: string): string {
 <body>
   <h1>${title}</h1>
   ${body}
-  <p><a href="/">PreTeXt Hub home</a></p>
+  <p><a href="/">Open Math Books - For Instructors</a></p>
 </body>
 </html>`;
 }

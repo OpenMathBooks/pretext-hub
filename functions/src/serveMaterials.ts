@@ -4,8 +4,10 @@ import { getStorage } from "firebase-admin/storage";
 import type { DecodedIdToken } from "firebase-admin/auth";
 import { parse as parseCookies } from "cookie";
 import { lookup as mimeLookup } from "mime-types";
+import { createHash } from "node:crypto";
 import { getBook, checkAccess } from "./access";
 import { notFoundPage, deniedPage } from "./pages";
+import { buildTitle } from "./layout";
 
 // Hosting rewrites cap function responses at 32 MB; anything bigger gets a
 // short-lived signed URL instead of a stream.
@@ -80,12 +82,14 @@ export const serveMaterials = onRequest({ memory: "256MiB" }, async (req, res) =
   const segments = rest.slice(1).split("/");
   const first = segments[0];
   let objectPath: string;
+  let bannerTag: string | null = null;
   if (first === "files") {
     objectPath = `books/${bookId}/files/${segments.slice(1).join("/")}`;
   } else if (book.currentBuilds[first]) {
     objectPath = `books/${bookId}/builds/${first}/${book.currentBuilds[first]}/${segments
       .slice(1)
       .join("/")}`;
+    bannerTag = bannerScriptTag(bookId, book.title, first, buildTitle(book.layout, first));
   } else {
     notFoundPage(res);
     return;
@@ -115,16 +119,28 @@ export const serveMaterials = onRequest({ memory: "256MiB" }, async (req, res) =
     return;
   }
 
-  const contentType = mimeLookup(objectPath) || meta.contentType || "application/octet-stream";
-  res.setHeader("Content-Type", String(contentType));
+  const contentType = String(mimeLookup(objectPath) || meta.contentType || "application/octet-stream");
+  const inject = bannerTag !== null && contentType.startsWith("text/html");
+  res.setHeader("Content-Type", contentType);
   res.setHeader("Cache-Control", "private, max-age=3600");
   res.setHeader("X-Content-Type-Options", "nosniff");
   if (meta.etag) {
-    res.setHeader("ETag", String(meta.etag));
-    if (req.headers["if-none-match"] === meta.etag) {
+    // Injected pages change when the banner's text does (book or build
+    // renamed), so fold the tag into the validator.
+    const etag = inject
+      ? `"${meta.etag}-${createHash("sha1").update(bannerTag as string).digest("hex").slice(0, 10)}"`
+      : String(meta.etag);
+    res.setHeader("ETag", etag);
+    if (req.headers["if-none-match"] === etag) {
       res.status(304).end();
       return;
     }
+  }
+
+  if (inject) {
+    const [buf] = await file.download();
+    res.send(injectBanner(buf.toString("utf8"), bannerTag as string));
+    return;
   }
 
   await new Promise<void>((resolve, reject) => {
@@ -138,3 +154,30 @@ export const serveMaterials = onRequest({ memory: "256MiB" }, async (req, res) =
     else res.end();
   });
 });
+
+function escAttr(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+/**
+ * The <script> that draws the "instructor resources" bar on build pages.
+ * The script itself is static (public/omb-banner.js, served by Hosting);
+ * everything page-specific rides along in data- attributes.
+ */
+function bannerScriptTag(bookId: string, bookTitle: string, slot: string, buildTitle: string): string {
+  return `<script src="/omb-banner.js" defer data-book-id="${escAttr(bookId)}" ` +
+    `data-book-title="${escAttr(bookTitle)}" data-slot="${escAttr(slot)}" ` +
+    `data-build-title="${escAttr(buildTitle)}"></script>`;
+}
+
+/** Insert `tag` before </head>, else after <body ...>, else at the start. */
+function injectBanner(html: string, tag: string): string {
+  const head = html.search(/<\/head\s*>/i);
+  if (head !== -1) return html.slice(0, head) + tag + html.slice(head);
+  const body = html.match(/<body[^>]*>/i);
+  if (body && body.index !== undefined) {
+    const at = body.index + body[0].length;
+    return html.slice(0, at) + tag + html.slice(at);
+  }
+  return tag + html;
+}

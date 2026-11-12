@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Materials — PreTeXt Hub</title>
+  <title>Materials — OMB Instructors</title>
   <style>
     body { font-family: system-ui, -apple-system, sans-serif; max-width: 40rem;
            margin: 8vh auto; padding: 0 1.5rem; color: #1a1a2e; line-height: 1.6; }
@@ -16,7 +16,14 @@
     ul.materials li { padding: 0.45rem 0; border-bottom: 1px solid #f0f0f0; }
     ul.materials a { font-weight: 500; text-decoration: none; }
     ul.materials a:hover { text-decoration: underline; }
-    .meta { color: #999; font-size: 0.85rem; margin-left: 0.6rem; }
+    .meta { color: #999; font-size: 0.85rem; margin-left: 0.5rem; }
+    .desc { color: #555; font-size: 0.92rem; white-space: pre-line; margin-top: 0.1rem; }
+    .badge { display: inline-block; font-size: 0.72rem; font-weight: 600; letter-spacing: 0.02em;
+             padding: 0.05rem 0.45rem; border-radius: 999px; margin-left: 0.55rem;
+             vertical-align: 0.1em; background: #eef0f4; color: #555; }
+    .badge.t-ptx { background: #e6eefb; color: #24508f; }
+    .badge.t-pdf { background: #fbe9e7; color: #9a2b1d; }
+    .badge.t-link { background: #e7f4ea; color: #24683a; }
     .status { margin: 1.5rem 0; padding: 0.8rem 1rem; border-radius: 6px; display: none; }
     .status.error { display: block; background: #fdeaea; color: #8b1a1a; }
   </style>
@@ -27,6 +34,7 @@
   <div id="status" class="status"></div>
   <div id="content"></div>
 
+  <script src="/materials.js"></script>
   <script>
     var m = location.pathname.match(/^\/book\/([A-Za-z0-9_-]+)\/?$/);
     var bookId = m ? m[1].toLowerCase() : null;
@@ -37,19 +45,8 @@
     function fail(msg) { titleEl.textContent = "Materials"; statusEl.className = "status error"; statusEl.innerHTML = msg; }
     function esc(s) { var d = document.createElement("span"); d.textContent = s; return d.innerHTML; }
 
-    // Slot keys are machine names like "solutions" or "course-materials".
-    function slotLabel(slot) {
-      var s = slot.replace(/[_-]+/g, " ");
-      return s.charAt(0).toUpperCase() + s.slice(1);
-    }
-    function fmtSize(bytes) {
-      if (bytes >= 1048576) return (bytes / 1048576).toFixed(1) + " MB";
-      if (bytes >= 1024) return Math.round(bytes / 1024) + " KB";
-      return bytes + " B";
-    }
-
     if (!bookId) {
-      fail("There's nothing at this address. <a href='/'>PreTeXt Hub home</a>");
+      fail("There's nothing at this address. <a href='/'>Open Math Books - For Instructors</a>");
     } else {
       fetch("/api/books/" + bookId, { credentials: "same-origin" }).then(function (resp) {
         if (resp.status === 401) {
@@ -70,35 +67,47 @@
         if (r.status !== 200) { fail(esc(r.data.error || "Something went wrong.")); return; }
 
         var book = r.data;
-        document.title = book.title + " — PreTeXt Hub";
+        document.title = book.title + " — OMB Instructors";
         titleEl.textContent = book.title;
         document.getElementById("who").textContent = "Instructor materials";
 
-        if (book.builds.length > 0) {
-          var h = document.createElement("h2"); h.textContent = "Materials"; content.appendChild(h);
+        // Group items under the author's headings; items before the first
+        // heading stand alone, and headings with nothing under them are skipped.
+        var sections = [{ heading: null, items: [] }];
+        book.items.forEach(function (it) {
+          if (it.kind === "heading") sections.push({ heading: it.title, items: [] });
+          else sections[sections.length - 1].items.push(it);
+        });
+        var shown = 0;
+        sections.forEach(function (sec) {
+          if (sec.items.length === 0) return;
+          if (sec.heading) {
+            var h = document.createElement("h2"); h.textContent = sec.heading; content.appendChild(h);
+          }
           var ul = document.createElement("ul"); ul.className = "materials";
-          book.builds.forEach(function (b) {
+          sec.items.forEach(function (it) {
             var li = document.createElement("li");
-            li.innerHTML = "<a href='/b/" + esc(bookId) + "/" + esc(b.slot) + "/'>" + esc(slotLabel(b.slot)) + "</a>"
-              + "<span class='meta'>updated " + esc(String(b.published).slice(0, 10)) + "</span>";
+            var a = document.createElement("a");
+            a.href = OMB.href(bookId, it);
+            a.textContent = OMB.displayTitle(it);
+            if (it.kind === "link") { a.target = "_blank"; a.rel = "noopener noreferrer"; }
+            var badge = document.createElement("span");
+            badge.className = "badge " + OMB.typeClass(it);
+            badge.textContent = OMB.typeLabel(it);
+            var meta = document.createElement("span");
+            meta.className = "meta"; meta.textContent = OMB.meta(it);
+            li.appendChild(a); li.appendChild(badge); li.appendChild(meta);
+            if (it.description) {
+              var d = document.createElement("div"); d.className = "desc"; d.textContent = it.description;
+              li.appendChild(d);
+            }
             ul.appendChild(li);
+            shown++;
           });
           content.appendChild(ul);
-        }
+        });
 
-        if (book.files.length > 0) {
-          var h2 = document.createElement("h2"); h2.textContent = "Files"; content.appendChild(h2);
-          var ul2 = document.createElement("ul"); ul2.className = "materials";
-          book.files.forEach(function (f) {
-            var li = document.createElement("li");
-            li.innerHTML = "<a href='/b/" + esc(bookId) + "/files/" + encodeURIComponent(f.name).replace(/%2F/g, "/") + "'>"
-              + esc(f.name) + "</a><span class='meta'>" + fmtSize(f.size) + "</span>";
-            ul2.appendChild(li);
-          });
-          content.appendChild(ul2);
-        }
-
-        if (book.builds.length === 0 && book.files.length === 0) {
+        if (shown === 0) {
           var p = document.createElement("p");
           p.textContent = "No materials have been published for this book yet.";
           content.appendChild(p);

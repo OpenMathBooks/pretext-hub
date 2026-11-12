@@ -14,14 +14,16 @@ import {
   handleListInstructors,
   handleAddInstructor,
   handleRemoveInstructor,
+  handlePutLayout,
 } from "./apiBooks";
-import { handleAdminListBooks, handleAdminCreateBook } from "./apiAdmin";
+import { handleAdminListBooks, handleAdminCreateBook, handleAdminDeleteBook } from "./apiAdmin";
 import {
   handlePublishStart,
   handlePublishSign,
   handlePublishFinish,
   handleFilesSign,
   handleFilesDelete,
+  handleBuildDelete,
 } from "./apiPublish";
 
 const BOOK_ID_RE = /^[a-z0-9_-]{1,60}$/;
@@ -75,6 +77,9 @@ async function route(req: Request, res: Response, claims: DecodedIdToken): Promi
     if (method === "GET") return handleAdminListBooks(req, res, claims);
     if (method === "POST") return handleAdminCreateBook(req, res, claims);
   }
+  if (path === "/api/admin/books/delete" && method === "POST") {
+    return handleAdminDeleteBook(req, res, claims);
+  }
 
   const bookMatch = path.match(/^\/api\/books\/([^/]+)(\/.*)?$/);
   if (bookMatch) {
@@ -87,6 +92,9 @@ async function route(req: Request, res: Response, claims: DecodedIdToken): Promi
     if (sub === "") {
       if (method === "GET") return handleGetBook(req, res, claims, bookId);
       if (method === "PATCH") return handlePatchBook(req, res, claims, bookId);
+    }
+    if (sub === "/layout" && method === "PUT") {
+      return handlePutLayout(req, res, claims, bookId);
     }
     if (sub === "/instructors") {
       if (method === "GET") return handleListInstructors(req, res, claims, bookId);
@@ -101,6 +109,8 @@ async function route(req: Request, res: Response, claims: DecodedIdToken): Promi
       if (sub === "/publish/finish") return handlePublishFinish(req, res, claims, bookId);
       if (sub === "/files/sign") return handleFilesSign(req, res, claims, bookId);
       if (sub === "/files/delete") return handleFilesDelete(req, res, claims, bookId);
+      if (sub === "/builds/delete") return handleBuildDelete(req, res, claims, bookId);
+
     }
   }
 

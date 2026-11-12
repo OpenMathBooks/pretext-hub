@@ -7,6 +7,7 @@ import { normalizeEmail } from "./utils";
 import { invalidateBook } from "./access";
 import { requireBookRole, jsonBody } from "./api";
 import { parseEmailList } from "./apiAdmin";
+import { parseLayout } from "./layout";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_TITLE_LEN = 200;
@@ -88,25 +89,76 @@ export async function handleGetBook(
   // /b/{id}/files/{name}. 1000 is a sanity cap, not pagination.
   const prefix = `books/${bookId}/files/`;
   const [objects] = await getStorage().bucket().getFiles({ prefix, maxResults: 1000 });
-  const files = objects
-    .filter((f) => f.name !== prefix)
-    .map((f) => ({
-      name: f.name.slice(prefix.length),
+  const fileMeta = new Map<string, { size: number; updated: string | null }>();
+  for (const f of objects) {
+    if (f.name === prefix) continue;
+    fileMeta.set(f.name.slice(prefix.length), {
       size: Number(f.metadata.size ?? 0),
-      updated: f.metadata.updated ?? null,
-    }))
-    .sort((a, b) => a.name.localeCompare(b.name));
+      updated: (f.metadata.updated as string | undefined) ?? null,
+    });
+  }
+
+  // The author's ordering first (skipping entries whose build/file is gone),
+  // then anything published but not yet placed: builds, then files.
+  const items: Array<Record<string, unknown>> = [];
+  const placedBuilds = new Set<string>();
+  const placedFiles = new Set<string>();
+  for (const e of book.layout) {
+    if (e.kind === "build") {
+      if (!book.currentBuilds[e.key]) continue;
+      placedBuilds.add(e.key);
+      items.push({ ...e, published: book.currentBuilds[e.key] });
+    } else if (e.kind === "file") {
+      const meta = fileMeta.get(e.key);
+      if (!meta) continue;
+      placedFiles.add(e.key);
+      items.push({ ...e, ...meta });
+    } else {
+      items.push({ ...e });
+    }
+  }
+  for (const slot of Object.keys(book.currentBuilds).sort()) {
+    if (placedBuilds.has(slot)) continue;
+    items.push({ kind: "build", key: slot, title: "", description: "", published: book.currentBuilds[slot] });
+  }
+  for (const name of [...fileMeta.keys()].sort()) {
+    if (placedFiles.has(name)) continue;
+    items.push({ kind: "file", key: name, title: "", description: "", ...fileMeta.get(name) });
+  }
 
   res.json({
     id: bookId,
     title: book.title,
     contactEmail: book.contactEmail,
     role,
-    builds: Object.entries(book.currentBuilds)
-      .map(([slot, ts]) => ({ slot, published: ts }))
-      .sort((a, b) => a.slot.localeCompare(b.slot)),
-    files,
+    items,
   });
+}
+
+/**
+ * PUT /api/books/{bookId}/layout  { layout: [...] } — authors and admins.
+ *
+ * Replaces the whole ordered list (headings, links, and the titles,
+ * descriptions and positions of builds/files). Builds and files themselves
+ * are only created/removed by the publish and delete endpoints.
+ */
+export async function handlePutLayout(
+  req: Request,
+  res: Response,
+  claims: DecodedIdToken,
+  bookId: string
+): Promise<void> {
+  const ok = await requireBookRole(res, claims, bookId, ["admin", "author"]);
+  if (!ok) return;
+
+  const layout = parseLayout(jsonBody(req).layout);
+  if (!layout) {
+    res.status(400).json({ error: "invalid layout" });
+    return;
+  }
+  await getFirestore().doc(`books/${bookId}`).update({ layout });
+  invalidateBook(bookId);
+  res.json({ status: "ok" });
 }
 
 /**

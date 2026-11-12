@@ -1,33 +1,20 @@
 import type { Request } from "firebase-functions/v2/https";
 import type { Response } from "express";
 import type { DecodedIdToken } from "firebase-admin/auth";
-import { getFirestore, FieldPath } from "firebase-admin/firestore";
+import { getFirestore, FieldPath, FieldValue } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 import * as logger from "firebase-functions/logger";
 import { invalidateBook } from "./access";
 import { requireBookRole, jsonBody } from "./api";
+import { SLOT_RE, validRelativePath } from "./utils";
+import { mutateLayout } from "./layout";
 
-// "files" is reserved: /b/{id}/files/... routes to the standalone-files
-// area before build slots are consulted, so a slot named files would be
-// unreachable.
-const SLOT_RE = /^(?!files$)[a-z0-9_-]{1,50}$/;
 // Build IDs are server-generated ISO timestamps; clients echo them back.
 const BUILD_ID_RE = /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/;
 
 const MAX_FILES_PER_SIGN = 500;
-const MAX_PATH_LEN = 500;
+const MAX_TITLE_LEN = 200;
 const UPLOAD_URL_TTL_MS = 60 * 60 * 1000;
-
-/**
- * Relative object paths from clients: no traversal, no absolute paths, no
- * backslashes or control characters, no empty segments.
- */
-function validRelativePath(path: unknown): path is string {
-  if (typeof path !== "string" || path.length === 0 || path.length > MAX_PATH_LEN) return false;
-  if (/[\\\u0000-\u001f\u007f]/u.test(path)) return false;
-  const segments = path.split("/");
-  return segments.every((s) => s !== "" && s !== "." && s !== "..");
-}
 
 interface SignRequestFile {
   path: string;
@@ -133,7 +120,7 @@ export async function handlePublishSign(
 }
 
 /**
- * POST /api/books/{id}/publish/finish  { slot, buildId }
+ * POST /api/books/{id}/publish/finish  { slot, buildId, title? }
  *
  * Verifies the upload actually contains an index.html, atomically points
  * currentBuilds[slot] at it, then prunes stale build directories — keeping
@@ -158,6 +145,12 @@ export async function handlePublishFinish(
     return;
   }
 
+  const title = parseTitle(body.title);
+  if (title === undefined) {
+    res.status(400).json({ error: "invalid title" });
+    return;
+  }
+
   const bucket = getStorage().bucket();
   const buildPrefix = `books/${bookId}/builds/${slot}/${buildId}/`;
   const [indexExists] = await bucket.file(`${buildPrefix}index.html`).exists();
@@ -167,9 +160,20 @@ export async function handlePublishFinish(
   }
 
   const previous = ok.book.currentBuilds[slot];
-  await getFirestore()
-    .doc(`books/${bookId}`)
-    .update(new FieldPath("currentBuilds", slot), buildId);
+  if (title) {
+    // Name the slot in the layout (adding it at the end if it's new). A
+    // blank title on republish keeps whatever name and place it already has.
+    await mutateLayout(bookId, (layout) => {
+      const existing = layout.find((e) => e.kind === "build" && e.key === slot);
+      if (existing) {
+        existing.title = title;
+        return layout;
+      }
+      return [...layout, { kind: "build", key: slot, title, description: "" }];
+    }, [[new FieldPath("currentBuilds", slot), buildId]]);
+  } else {
+    await getFirestore().doc(`books/${bookId}`).update(new FieldPath("currentBuilds", slot), buildId);
+  }
   invalidateBook(bookId);
 
   // Best-effort prune; a failure here never un-publishes the build.
@@ -230,5 +234,54 @@ export async function handleFilesDelete(
   } catch (err) {
     if ((err as { code?: number }).code !== 404) throw err;
   }
+  await mutateLayout(bookId, (layout) =>
+    layout.filter((e) => !(e.kind === "file" && e.key === path)));
+  invalidateBook(bookId);
   res.json({ status: "ok" });
+}
+
+/**
+ * POST /api/books/{id}/builds/delete  { slot } — unpublish a build slot and
+ * delete every stored build under it (including the rollback copy).
+ */
+export async function handleBuildDelete(
+  req: Request,
+  res: Response,
+  claims: DecodedIdToken,
+  bookId: string
+): Promise<void> {
+  const ok = await requireBookRole(res, claims, bookId, ["admin", "author"]);
+  if (!ok) return;
+
+  const slot = jsonBody(req).slot;
+  if (typeof slot !== "string" || !SLOT_RE.test(slot)) {
+    res.status(400).json({ error: "invalid slot" });
+    return;
+  }
+
+  // Unpublish first so the slot stops serving even if storage cleanup fails.
+  await mutateLayout(
+    bookId,
+    (layout) => layout.filter((e) => !(e.kind === "build" && e.key === slot)),
+    [[new FieldPath("currentBuilds", slot), FieldValue.delete()]]
+  );
+  invalidateBook(bookId);
+
+  try {
+    await getStorage().bucket().deleteFiles({ prefix: `books/${bookId}/builds/${slot}/` });
+  } catch (err) {
+    logger.warn("build delete: storage cleanup failed", { bookId, slot, err });
+  }
+  res.json({ status: "ok" });
+}
+
+/**
+ * Optional display title from a request body: null when absent or blank,
+ * the trimmed string when valid, undefined when malformed.
+ */
+function parseTitle(value: unknown): string | null | undefined {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string" || value.length > MAX_TITLE_LEN) return undefined;
+  const t = value.trim();
+  return t === "" ? null : t;
 }

@@ -9,3 +9,21 @@ export function normalizeEmail(email: string): string {
   }
   return email;
 }
+
+// "files" is reserved: /b/{id}/files/... routes to the standalone-files
+// area before build slots are consulted, so a slot named files would be
+// unreachable.
+export const SLOT_RE = /^(?!files$)[a-z0-9_-]{1,50}$/;
+
+const MAX_PATH_LEN = 500;
+
+/**
+ * Relative object paths from clients: no traversal, no absolute paths, no
+ * backslashes or control characters, no empty segments.
+ */
+export function validRelativePath(path: unknown): path is string {
+  if (typeof path !== "string" || path.length === 0 || path.length > MAX_PATH_LEN) return false;
+  if (/[\\\u0000-\u001f\u007f]/u.test(path)) return false;
+  const segments = path.split("/");
+  return segments.every((s) => s !== "" && s !== "." && s !== "..");
+}

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Dashboard — PreTeXt Hub</title>
+  <title>Dashboard — OMB Instructors</title>
   <style>
     body { font-family: system-ui, -apple-system, sans-serif; max-width: 46rem;
            margin: 4rem auto; padding: 0 1.5rem; color: #1a1a2e; line-height: 1.6; }
@@ -36,6 +36,42 @@
     .status.info  { display: block; background: #eef4ff; color: #1a3a6b; }
     .status.error { display: block; background: #fdeaea; color: #8b1a1a; }
     .muted { color: #999; font-size: 0.85rem; }
+    h4 { font-size: 1rem; margin: 0 0 0.3rem; }
+    button.subtle.neutral { color: #2a5db0; }
+    button.subtle:disabled { opacity: 0.35; }
+    input[type=url], textarea { font: inherit; padding: 0.4rem 0.8rem; border-radius: 6px;
+      box-sizing: border-box; border: 1px solid #bbb; }
+    textarea { width: 100%; resize: vertical; }
+    form.stack { display: flex; flex-direction: column; gap: 0.4rem; }
+    form.stack .buttons, .adders { display: flex; gap: 0.4rem; flex-wrap: wrap; }
+    .adders { margin-top: 0.9rem; }
+    .panel { border: 1px solid #e4e4ea; border-radius: 6px; padding: 0.7rem 0.9rem;
+             margin-top: 0.6rem; background: #fafafc; }
+    .panel p { margin: 0 0 0.5rem; }
+    ul.layout { list-style: none; padding: 0; margin: 0.4rem 0; }
+    ul.layout li { display: flex; align-items: flex-start; gap: 0.6rem; padding: 0.45rem 0.2rem;
+                   border-bottom: 1px solid #eee; background: #fff; }
+    ul.layout li.heading-row { margin-top: 0.7rem; border-bottom: 2px solid #d5d8e0; }
+    ul.layout li.heading-row .heading-text { font-size: 1.05rem; }
+    ul.layout li.dragging { opacity: 0.4; }
+    ul.layout li.drop-before { box-shadow: inset 0 3px 0 #2a5db0; }
+    ul.layout li.drop-after { box-shadow: inset 0 -3px 0 #2a5db0; }
+    .handle { cursor: grab; color: #aaa; user-select: none; }
+    .row-main { flex: 1; min-width: 0; }
+    .row-main a { font-weight: 500; text-decoration: none; }
+    .row-main .desc { display: block; color: #555; font-size: 0.9rem; white-space: pre-line; }
+    .row-sub { display: block; }
+    .row-sub:empty { display: none; }
+    .row-actions { display: flex; gap: 0.3rem; flex-shrink: 0; flex-wrap: wrap; justify-content: flex-end; }
+    .badge { display: inline-block; font-size: 0.72rem; font-weight: 600; letter-spacing: 0.02em;
+             padding: 0.05rem 0.45rem; border-radius: 999px; margin-left: 0.5rem;
+             vertical-align: 0.1em; background: #eef0f4; color: #555; }
+    .badge.t-ptx { background: #e6eefb; color: #24508f; }
+    .badge.t-pdf { background: #fbe9e7; color: #9a2b1d; }
+    .badge.t-link { background: #e7f4ea; color: #24683a; }
+    button.danger { background: #a12222; border-color: #a12222; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    summary.danger-summary { color: #a12222; }
   </style>
 </head>
 <body>
@@ -46,6 +82,7 @@
   <div id="status" class="status"></div>
   <div id="books"></div>
 
+  <script src="/materials.js"></script>
   <script>
     // All state lives server-side; this page is a thin client over /api/**
     // authenticated by the HttpOnly session cookie.
@@ -193,130 +230,433 @@
       }, Promise.resolve()).then(function () { return urls; });
     }
 
-    function publishSection(bookId) {
-      var slotInput = el("input", { type: "text", placeholder: "slot, e.g. solutions" });
-      var dirInput = el("input", { type: "file" });
-      dirInput.setAttribute("webkitdirectory", "");
-      var progress = el("div", { class: "muted" });
-      function setProgress(msg) { progress.textContent = msg; }
+    // ---- Materials editor -------------------------------------------------
+    //
+    // One ordered list per book (GET /api/books/{id} → items): headings,
+    // PreTeXt builds, uploaded files and external links. Every edit rewrites
+    // the whole order via PUT /layout; builds/files are only created by the
+    // upload forms below and removed by their delete endpoints.
 
-      var form = el("form", { class: "inline", onsubmit: function (e) {
-        e.preventDefault();
-        clearStatus();
-        var slot = slotInput.value.trim().toLowerCase();
-        var files = Array.prototype.slice.call(dirInput.files);
-        if (!slot || files.length === 0) {
-          show("error", "Pick a slot name and the folder containing the built HTML.");
-          return;
-        }
-        // webkitRelativePath includes the picked folder itself; strip it so
-        // index.html sits at the build root.
-        var entries = files.map(function (f) {
-          return { path: f.webkitRelativePath.split("/").slice(1).join("/"), file: f };
-        }).filter(function (e) { return e.path !== ""; });
-        if (!entries.some(function (e) { return e.path === "index.html"; })) {
-          show("error", "That folder has no index.html at its top level — pick the build output folder.");
-          return;
-        }
-
-        var buildId, fileByPath = {};
-        entries.forEach(function (e) { fileByPath[e.path] = e.file; });
-        setProgress("Starting…");
-        api("POST", "/api/books/" + bookId + "/publish/start", { slot: slot })
-          .then(function (data) {
-            buildId = data.buildId;
-            setProgress("Requesting upload URLs…");
-            return signInBatches("/api/books/" + bookId + "/publish/sign",
-                                 { slot: slot, buildId: buildId }, entries);
-          })
-          .then(function (urls) { return uploadAll(urls, fileByPath, setProgress); })
-          .then(function (failed) {
-            if (failed.length > 0) {
-              throw new Error(failed.length + " files failed to upload; nothing was published. Try again.");
-            }
-            setProgress("Activating…");
-            return api("POST", "/api/books/" + bookId + "/publish/finish",
-                       { slot: slot, buildId: buildId });
-          })
-          .then(function () {
-            setProgress("");
-            show("info", "Published " + entries.length + " files to “" + slot + "”.");
-            dirInput.value = "";
-          }, function (err) { setProgress(""); show("error", err.message); });
-      } }, [slotInput, dirInput, el("button", { type: "submit", text: "Publish" })]);
-
-      return el("details", {}, [
-        el("summary", { text: "Publish a build" }),
-        el("p", { class: "muted", text: "Choose a slot (its URL will be /b/" + bookId +
-          "/⟨slot⟩/) and select the folder of built HTML. The new build goes live only after every file uploads." }),
-        form,
-        progress,
-      ]);
+    function slugify(s) {
+      return s.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 50);
     }
 
-    function filesSection(bookId) {
-      var list = el("ul", { class: "plain" });
-      var section = el("details", { ontoggle: function () { if (section.open) load(); } }, [
-        el("summary", { text: "Standalone files" }),
-        el("p", { class: "muted", text: "Individual files (PDFs, notebooks, …) served at /b/" + bookId + "/files/⟨name⟩." }),
+    function newId() {
+      return (Math.random().toString(36).slice(2, 10) + Date.now().toString(36)).slice(0, 16);
+    }
+
+    function smallButton(text, opts) {
+      var b = el("button", { type: "button", class: "subtle " + (opts.danger ? "" : "neutral"), text: text });
+      if (opts.title) b.title = opts.title;
+      if (opts.onclick) b.addEventListener("click", opts.onclick); else b.disabled = true;
+      return b;
+    }
+
+    function materialsSection(bookId) {
+      var items = [];
+      var list = el("ul", { class: "layout" });
+      var saveState = el("span", { class: "muted" });
+      var section = el("details", { open: "" }, [
+        el("summary", { text: "Materials" }),
+        el("p", { class: "muted", text: "What instructors see at /book/" + bookId + ", in this order. " +
+          "Drag items (or use ↑ ↓) to rearrange; changes save automatically." }),
         list,
+        saveState,
       ]);
 
-      function load() {
-        list.textContent = "Loading…";
-        api("GET", "/api/books/" + bookId).then(function (book) {
-          list.textContent = "";
-          if (book.files.length === 0) {
-            list.appendChild(el("li", {}, [el("span", { class: "muted", text: "No files yet." })]));
-          }
-          book.files.forEach(function (f) {
-            list.appendChild(el("li", {}, [
-              el("a", { href: "/b/" + bookId + "/files/" + f.name, text: f.name }),
-              el("button", { class: "subtle", text: "Delete", onclick: function () {
-                api("POST", "/api/books/" + bookId + "/files/delete", { path: f.name })
-                  .then(load, function (err) { show("error", err.message); });
-              } }),
-            ]));
-          });
-        }, function (err) { list.textContent = ""; show("error", err.message); });
+      // ---- persistence
+
+      function toEntry(it) {
+        if (it.kind === "heading") return { kind: "heading", id: it.id, title: it.title };
+        if (it.kind === "link") {
+          return { kind: "link", id: it.id, title: it.title, url: it.url, description: it.description || "" };
+        }
+        return { kind: it.kind, key: it.key, title: it.title || "", description: it.description || "" };
       }
 
-      var fileInput = el("input", { type: "file", multiple: "" });
-      section.appendChild(el("form", { class: "inline", onsubmit: function (e) {
-        e.preventDefault();
-        clearStatus();
-        var files = Array.prototype.slice.call(fileInput.files);
-        if (files.length === 0) return;
-        var entries = files.map(function (f) { return { path: f.name, file: f }; });
-        var fileByPath = {};
-        entries.forEach(function (en) { fileByPath[en.path] = en.file; });
-        signInBatches("/api/books/" + bookId + "/files/sign", {}, entries)
-          .then(function (urls) { return uploadAll(urls, fileByPath, function () {}); })
-          .then(function (failed) {
-            if (failed.length > 0) throw new Error(failed.length + " files failed to upload.");
-            fileInput.value = "";
-            load();
-          }, function (err) { show("error", err.message); });
-      } }, [fileInput, el("button", { type: "submit", text: "Upload files" })]));
+      var saveQueue = Promise.resolve();
+      function save() {
+        render();
+        saveState.textContent = "Saving…";
+        var body = { layout: items.map(toEntry) };
+        saveQueue = saveQueue.then(function () {
+          return api("PUT", "/api/books/" + bookId + "/layout", body);
+        }).then(function () {
+          saveState.textContent = "All changes saved.";
+        }, function (err) {
+          saveState.textContent = "";
+          show("error", "Couldn't save: " + err.message);
+          return load();
+        });
+      }
 
+      function load() {
+        return api("GET", "/api/books/" + bookId).then(function (book) {
+          items = book.items;
+          render();
+        }, function (err) { show("error", err.message); });
+      }
+
+      // ---- list rendering and reordering
+
+      var dragFrom = null;
+
+      function move(from, to) {
+        // `to` is an insertion index in the list as it was before the move.
+        if (to === from || to === from + 1) return;
+        var it = items.splice(from, 1)[0];
+        items.splice(to > from ? to - 1 : to, 0, it);
+        save();
+      }
+
+      function clearDropMarks() {
+        Array.prototype.forEach.call(list.children, function (c) {
+          c.classList.remove("drop-before", "drop-after");
+        });
+      }
+
+      function render() {
+        list.textContent = "";
+        if (items.length === 0) {
+          list.appendChild(el("li", {}, [el("span", { class: "muted", text: "Nothing yet — add materials below." })]));
+        }
+        items.forEach(function (it, i) { list.appendChild(row(it, i)); });
+      }
+
+      function row(it, i) {
+        var li = el("li", { class: it.kind === "heading" ? "heading-row" : "item-row", draggable: "true" });
+
+        li.addEventListener("dragstart", function (e) {
+          dragFrom = i;
+          li.classList.add("dragging");
+          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData("text/plain", String(i));
+        });
+        li.addEventListener("dragend", function () {
+          dragFrom = null;
+          li.classList.remove("dragging");
+          clearDropMarks();
+        });
+        li.addEventListener("dragover", function (e) {
+          if (dragFrom === null) return;
+          e.preventDefault();
+          var r = li.getBoundingClientRect();
+          var after = e.clientY > r.top + r.height / 2;
+          clearDropMarks();
+          li.classList.add(after ? "drop-after" : "drop-before");
+        });
+        li.addEventListener("drop", function (e) {
+          if (dragFrom === null) return;
+          e.preventDefault();
+          var r = li.getBoundingClientRect();
+          var to = e.clientY > r.top + r.height / 2 ? i + 1 : i;
+          var from = dragFrom;
+          dragFrom = null;
+          clearDropMarks();
+          move(from, to);
+        });
+
+        var main;
+        if (it.kind === "heading") {
+          main = el("span", { class: "row-main" }, [el("strong", { class: "heading-text", text: it.title })]);
+        } else {
+          var link = el("a", { href: OMB.href(bookId, it), text: OMB.displayTitle(it) });
+          if (it.kind === "link") { link.target = "_blank"; link.rel = "noopener noreferrer"; }
+          var sub = [];
+          if (it.kind === "build") sub.push("/" + it.key + "/");
+          if (it.kind === "file" && it.title) sub.push(it.key);
+          sub.push(OMB.meta(it));
+          main = el("span", { class: "row-main" }, [
+            link,
+            el("span", { class: "badge " + OMB.typeClass(it), text: OMB.typeLabel(it) }),
+          ].concat(it.description ? [el("span", { class: "desc", text: it.description })] : [])
+           .concat([el("span", { class: "muted row-sub", text: sub.filter(Boolean).join(" · ") })]));
+        }
+
+        var actions = [
+          smallButton("↑", { title: "Move up", onclick: i === 0 ? null : function () { move(i, i - 1); } }),
+          smallButton("↓", { title: "Move down",
+            onclick: i === items.length - 1 ? null : function () { move(i, i + 2); } }),
+          smallButton("Edit", { onclick: function () { edit(li, it); } }),
+        ];
+        if (it.kind === "build") {
+          actions.push(smallButton("Replace", { title: "Upload a new version of this build",
+            onclick: function () { showBuildPanel(it); } }));
+        }
+        actions.push(smallButton(it.kind === "build" || it.kind === "file" ? "Delete" : "Remove",
+          { danger: true, onclick: function () { remove(it); } }));
+
+        li.appendChild(el("span", { class: "handle", title: "Drag to reorder", text: "⠿" }));
+        li.appendChild(main);
+        li.appendChild(el("span", { class: "row-actions" }, actions));
+        return li;
+      }
+
+      function edit(li, it) {
+        li.draggable = false;
+        li.textContent = "";
+        var title = el("input", { type: "text", maxlength: "200", value: it.title || "",
+          placeholder: it.kind === "build" || it.kind === "file" ? OMB.displayTitle(it) : "Title" });
+        var fields = [title];
+        var url, desc;
+        if (it.kind === "link") {
+          url = el("input", { type: "url", value: it.url, placeholder: "https://…", required: "" });
+          fields.push(url);
+        }
+        if (it.kind !== "heading") {
+          desc = el("textarea", { rows: "2", maxlength: "500", placeholder: "Short description (optional)" });
+          desc.value = it.description || "";
+          fields.push(desc);
+        }
+        var form = el("form", { class: "stack row-main", onsubmit: function (e) {
+          e.preventDefault();
+          var t = title.value.trim();
+          if ((it.kind === "heading" || it.kind === "link") && !t) { title.focus(); return; }
+          it.title = t;
+          if (url) it.url = url.value.trim();
+          if (desc) it.description = desc.value.trim();
+          save();
+        } }, fields.concat([el("span", { class: "buttons" }, [
+          el("button", { type: "submit", text: "Save" }),
+          smallButton("Cancel", { onclick: render }),
+        ])]));
+        li.appendChild(form);
+        title.focus();
+      }
+
+      function remove(it) {
+        clearStatus();
+        var name = OMB.displayTitle(it);
+        if (it.kind === "heading" || it.kind === "link") {
+          if (!confirm("Remove “" + name + "” from the list?")) return;
+          items = items.filter(function (x) { return x !== it; });
+          save();
+          return;
+        }
+        if (it.kind === "build") {
+          if (!confirm("Delete “" + name + "”? Instructors will lose access and the uploaded " +
+                       "build is removed. This can't be undone.")) return;
+          api("POST", "/api/books/" + bookId + "/builds/delete", { slot: it.key })
+            .then(function () { show("info", "Deleted “" + name + "”."); return load(); },
+                  function (err) { show("error", err.message); });
+          return;
+        }
+        if (!confirm("Delete “" + name + "”? This can't be undone.")) return;
+        api("POST", "/api/books/" + bookId + "/files/delete", { path: it.key })
+          .then(load, function (err) { show("error", err.message); });
+      }
+
+      // ---- "add" panels
+
+      var panels = el("div", {});
+      function openPanel(panel) {
+        clearStatus();
+        panels.textContent = "";
+        panels.appendChild(panel);
+        var first = panel.querySelector("input, textarea");
+        if (first) first.focus();
+      }
+      section.appendChild(el("div", { class: "adders" }, [
+        smallButton("+ Heading", { onclick: function () { openPanel(headingPanel()); } }),
+        smallButton("+ Link", { onclick: function () { openPanel(linkPanel()); } }),
+        smallButton("+ Upload files", { onclick: function () { openPanel(filesPanel()); } }),
+        smallButton("+ PreTeXt build", { onclick: function () { showBuildPanel(null); } }),
+      ]));
+      section.appendChild(panels);
+
+      function panel(title, help, form) {
+        return el("div", { class: "panel" }, [
+          el("h4", { text: title }),
+          help ? el("p", { class: "muted", text: help }) : el("span", {}),
+          form,
+        ]);
+      }
+      function closeButton() {
+        return smallButton("Cancel", { onclick: function () { panels.textContent = ""; } });
+      }
+
+      function headingPanel() {
+        var t = el("input", { type: "text", maxlength: "200", placeholder: "Heading, e.g. Chapter 1", required: "" });
+        return panel("Add a heading", "Added at the end of the list; drag it into place.",
+          el("form", { class: "inline", onsubmit: function (e) {
+            e.preventDefault();
+            if (!t.value.trim()) return;
+            items.push({ kind: "heading", id: newId(), title: t.value.trim() });
+            panels.textContent = "";
+            save();
+          } }, [t, el("button", { type: "submit", text: "Add heading" }), closeButton()]));
+      }
+
+      function linkPanel() {
+        var t = el("input", { type: "text", maxlength: "200", placeholder: "Title", required: "" });
+        var u = el("input", { type: "url", placeholder: "https://…", required: "" });
+        var d = el("textarea", { rows: "2", maxlength: "500", placeholder: "Short description (optional)" });
+        return panel("Add an external link", null,
+          el("form", { class: "stack", onsubmit: function (e) {
+            e.preventDefault();
+            if (!/^https?:\/\//i.test(u.value.trim())) { show("error", "Links must start with https:// or http://"); return; }
+            items.push({ kind: "link", id: newId(), title: t.value.trim(), url: u.value.trim(),
+                         description: d.value.trim() });
+            panels.textContent = "";
+            save();
+          } }, [t, u, d, el("span", { class: "buttons" }, [
+            el("button", { type: "submit", text: "Add link" }), closeButton()])]));
+      }
+
+      function filesPanel() {
+        var input = el("input", { type: "file", multiple: "" });
+        var progress = el("div", { class: "muted" });
+        return panel("Upload files", "PDFs, notebooks, slides, … Uploading a file with an existing name replaces it. " +
+          "New files appear at the end of the list; use Edit to name and describe them.",
+          el("div", {}, [el("form", { class: "inline", onsubmit: function (e) {
+            e.preventDefault();
+            clearStatus();
+            var files = Array.prototype.slice.call(input.files);
+            if (files.length === 0) return;
+            var entries = files.map(function (f) { return { path: f.name, file: f }; });
+            var fileByPath = {};
+            entries.forEach(function (en) { fileByPath[en.path] = en.file; });
+            progress.textContent = "Uploading…";
+            signInBatches("/api/books/" + bookId + "/files/sign", {}, entries)
+              .then(function (urls) {
+                return uploadAll(urls, fileByPath, function (m) { progress.textContent = m; });
+              })
+              .then(function (failed) {
+                if (failed.length > 0) throw new Error(failed.length + " files failed to upload.");
+                panels.textContent = "";
+                show("info", "Uploaded " + files.length + " file" + (files.length === 1 ? "" : "s") + ".");
+                return load();
+              }).catch(function (err) { progress.textContent = ""; show("error", err.message); });
+          } }, [input, el("button", { type: "submit", text: "Upload" }), closeButton()]), progress]));
+      }
+
+      function showBuildPanel(existing) {
+        openPanel(buildPanel(existing));
+      }
+
+      function buildPanel(existing) {
+        var titleInput = el("input", { type: "text", maxlength: "200", placeholder: "Title, e.g. Solutions Manual" });
+        var slotInput = el("input", { type: "text", placeholder: "url name, e.g. solutions" });
+        var slotEdited = false;
+        titleInput.addEventListener("input", function () {
+          if (!slotEdited) slotInput.value = slugify(titleInput.value);
+        });
+        slotInput.addEventListener("input", function () { slotEdited = slotInput.value !== ""; });
+        if (existing) {
+          titleInput.value = existing.title || "";
+          slotInput.value = existing.key;
+          slotEdited = true;
+        }
+        var dirInput = el("input", { type: "file" });
+        dirInput.setAttribute("webkitdirectory", "");
+        var progress = el("div", { class: "muted" });
+        function setProgress(msg) { progress.textContent = msg; }
+
+        var form = el("form", { class: "stack", onsubmit: function (e) {
+          e.preventDefault();
+          clearStatus();
+          var slot = slotInput.value.trim().toLowerCase();
+          var title = titleInput.value.trim();
+          var files = Array.prototype.slice.call(dirInput.files);
+          if (!slot || files.length === 0) {
+            show("error", "Give the build a title (or url name) and select the folder containing the built HTML.");
+            return;
+          }
+          // webkitRelativePath includes the picked folder itself; strip it so
+          // index.html sits at the build root.
+          var entries = files.map(function (f) {
+            return { path: f.webkitRelativePath.split("/").slice(1).join("/"), file: f };
+          }).filter(function (en) { return en.path !== ""; });
+          if (!entries.some(function (en) { return en.path === "index.html"; })) {
+            show("error", "That folder has no index.html at its top level — pick the build output folder.");
+            return;
+          }
+
+          var buildId, fileByPath = {};
+          entries.forEach(function (en) { fileByPath[en.path] = en.file; });
+          setProgress("Starting…");
+          api("POST", "/api/books/" + bookId + "/publish/start", { slot: slot })
+            .then(function (data) {
+              buildId = data.buildId;
+              setProgress("Requesting upload URLs…");
+              return signInBatches("/api/books/" + bookId + "/publish/sign",
+                                   { slot: slot, buildId: buildId }, entries);
+            })
+            .then(function (urls) { return uploadAll(urls, fileByPath, setProgress); })
+            .then(function (failed) {
+              if (failed.length > 0) {
+                throw new Error(failed.length + " files failed to upload; nothing was published. Try again.");
+              }
+              setProgress("Activating…");
+              return api("POST", "/api/books/" + bookId + "/publish/finish",
+                         { slot: slot, buildId: buildId, title: title });
+            })
+            .then(function () {
+              panels.textContent = "";
+              show("info", "Published " + entries.length + " files to “" + (title || slot) + "”.");
+              return load();
+            }, function (err) { setProgress(""); show("error", err.message); });
+        } }, [titleInput, slotInput, dirInput, el("span", { class: "buttons" }, [
+          el("button", { type: "submit", text: existing ? "Upload new version" : "Publish" }), closeButton()]),
+          progress]);
+
+        var p = panel(existing ? "Replace “" + OMB.displayTitle(existing) + "”" : "Publish a PreTeXt build",
+          "Select the folder of built HTML (it must contain index.html). Publishing to an existing url name " +
+          "replaces that build; the new version goes live only after every file uploads.", form);
+        setTimeout(function () { p.scrollIntoView({ block: "nearest", behavior: "smooth" }); }, 0);
+        return p;
+      }
+
+      load();
       return section;
     }
 
     // ---- Page assembly ---------------------------------------------------
 
+    var isAdmin = false;
+
     function bookCard(book) {
-      return el("div", { class: "card" }, [
+      var card = el("div", { class: "card" }, [
         el("h3", {}, [el("a", { href: "/book/" + book.id, text: book.title || book.id })]),
         el("div", { class: "bookid", text: "/book/" + book.id }),
+        materialsSection(book.id),
         instructorSection(book.id),
-        publishSection(book.id),
-        filesSection(book.id),
         settingsSection(book),
+      ]);
+      if (isAdmin) card.appendChild(deleteBookSection(book, card));
+      return card;
+    }
+
+    // Admin only: permanently delete a book, its instructor list, and all of
+    // its uploaded builds and files. Requires typing the book id.
+    function deleteBookSection(book, card) {
+      var confirmInput = el("input", { type: "text", placeholder: book.id, autocomplete: "off" });
+      var button = el("button", { type: "submit", class: "danger", text: "Delete book permanently" });
+      button.disabled = true;
+      confirmInput.addEventListener("input", function () {
+        button.disabled = confirmInput.value.trim() !== book.id;
+      });
+      return el("details", {}, [
+        el("summary", { class: "danger-summary", text: "Delete book (admin)…" }),
+        el("p", { class: "muted", text: "This removes “" + (book.title || book.id) + "”, its instructor list, " +
+          "and every published build and file. It can't be undone. Type the book id (" + book.id + ") to confirm." }),
+        el("form", { class: "inline", onsubmit: function (e) {
+          e.preventDefault();
+          if (confirmInput.value.trim() !== book.id) return;
+          clearStatus();
+          button.disabled = true;
+          api("POST", "/api/admin/books/delete", { id: book.id, confirm: book.id }).then(function () {
+            card.remove();
+            show("info", "Deleted “" + (book.title || book.id) + "”.");
+          }, function (err) { button.disabled = false; show("error", err.message); });
+        } }, [confirmInput, button]),
       ]);
     }
 
     api("GET", "/api/me").then(function (me) {
       document.getElementById("who").textContent = me.email || "";
+      isAdmin = me.admin === true;
       var booksEl = document.getElementById("books");
 
       if (me.authorBooks.length === 0 && !me.admin) {

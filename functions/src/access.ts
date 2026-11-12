@@ -1,5 +1,7 @@
 import { getFirestore } from "firebase-admin/firestore";
 import { normalizeEmail } from "./utils";
+import { readLayout } from "./layout";
+import type { LayoutEntry } from "./layout";
 import type { DecodedIdToken } from "firebase-admin/auth";
 
 
@@ -11,6 +13,8 @@ export interface BookInfo {
   contactEmail: string | null;
   /** buildSlot -> timestamp directory of the live build, e.g. { solutions: "2026-07-01T..." } */
   currentBuilds: Record<string, string>;
+  /** Ordered materials list with titles/descriptions (see layout.ts). */
+  layout: LayoutEntry[];
 }
 
 export interface AccessDecision {
@@ -38,8 +42,12 @@ export async function getBook(bookId: string): Promise<BookInfo> {
         authorEmails: ((data.authorEmails ?? []) as string[]).map(normalizeEmail),
         contactEmail: (data.contactEmail ?? null) as string | null,
         currentBuilds: (data.currentBuilds ?? {}) as Record<string, string>,
+        layout: readLayout(data.layout),
       }
-    : { exists: false, title: "", authorEmails: [], contactEmail: null, currentBuilds: {} };
+    : {
+        exists: false, title: "", authorEmails: [], contactEmail: null,
+        currentBuilds: {}, layout: [],
+      };
 
   bookCache.set(bookId, { value, expires: Date.now() + TTL_MS });
   return value;

@@ -59,9 +59,8 @@
   },
   "auth": {
     "providers": {
-      "emailPassword": true,
       "googleSignIn": {
-        "oAuthBrandDisplayName": "PreTeXt Hub",
+        "oAuthBrandDisplayName": "Open Math Books - For Instructors",
         "supportEmail": "oscarlevin@gmail.com"
       }
     }

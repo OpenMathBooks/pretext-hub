@@ -55,12 +55,28 @@ until `finish` verifies an `index.html` exists and flips
 `currentBuilds[slot]`. The replaced build is kept for manual rollback
 (repoint `currentBuilds` in the Firestore console); older ones are pruned.
 Standalone files (PDFs etc.) upload the same way into `files/`.
+The dashboard's Materials editor arranges everything in one ordered list —
+headings, PreTeXt builds, files and external links, each with an optional
+title and short description — saved via `PUT /api/books/{id}/layout`.
+Builds/files with no layout entry are appended at the end when read, so
+uploads never go missing; `builds/delete` and `files/delete` also drop the
+entry. Admins can delete a whole book (`POST /api/admin/books/delete`).
+
+Every HTML page served from a build gets
+`<script src="/omb-banner.js" data-…>` inserted before `</head>` by the
+gatekeeper; [public/omb-banner.js](public/omb-banner.js) draws a thin
+"Instructor resources for ⟨book⟩" bar with a back link to `/book/{id}`.
 
 ## Data model (Firestore)
 
 ```
 books/{bookId}:
   title, contactEmail, authorEmails[], currentBuilds{slot: ts},
+  layout[]  — ordered materials list (functions/src/layout.ts):
+    {kind:"heading", id, title}
+    {kind:"build", key: slot, title, description}
+    {kind:"file",  key: file name, title, description}
+    {kind:"link",  id, title, url, description}
   createdAt, createdBy
 books/{bookId}/instructors/{normalizedEmail}:
   email (duplicated for the collection-group query), addedBy, addedAt
@@ -78,9 +94,57 @@ books/{bookId}/instructors/{normalizedEmail}:
 
 ## Development
 
+There is no `package.json` at the repo root; the only npm project is
+`functions/`. You don't need to build by hand: `firebase.json` has a
+functions `predeploy` hook that runs `tsc` on every deploy.
+
+First time only (or after dependency changes):
+
 ```sh
-cd functions
-npm ci
-npm run build        # tsc
-firebase deploy      # hosting + functions + rules + indexes
+npm --prefix functions ci
 ```
+
+Deploy, from the repo root:
+
+```sh
+firebase deploy                       # everything: hosting + functions + rules + indexes
+firebase deploy --only hosting        # only public/ changed (fast)
+firebase deploy --only functions      # only functions/src changed
+```
+
+To just type-check without deploying: `npm --prefix functions run build`.
+
+If deploy fails with "User code failed to load … Timeout after 10000",
+the CLI's function discovery is just slow on this machine; set
+`FUNCTIONS_DISCOVERY_TIMEOUT=60` and retry:
+
+```sh
+FUNCTIONS_DISCOVERY_TIMEOUT=60 firebase deploy                    # bash
+$env:FUNCTIONS_DISCOVERY_TIMEOUT=60; firebase deploy              # PowerShell
+```
+
+## One-time project setup (outside `firebase deploy`)
+
+These live in GCP, not in anything `firebase deploy` touches. All were done
+on 2026-11-12 with the `gcloud` CLI (`gcloud auth login --update-adc`).
+
+- **Storage CORS** so the dashboard can PUT to signed upload URLs:
+  `gcloud storage buckets update gs://pretext-hub.firebasestorage.app --cors-file=cors.json`
+  (re-run after adding a new origin/custom domain to `cors.json`).
+- **URL signing**: the functions run as the default compute service account,
+  which needs `roles/iam.serviceAccountTokenCreator` on itself to sign URLs:
+  ```sh
+  SA=46558030980-compute@developer.gserviceaccount.com
+  gcloud iam service-accounts add-iam-policy-binding $SA \
+    --member=serviceAccount:$SA --role=roles/iam.serviceAccountTokenCreator
+  ```
+- **Email-link sign-in**: Auth → Sign-in method → Email/Password must have
+  "Email link (passwordless sign-in)" on (API: `signIn.email.passwordRequired
+  = false`). `firebase.json` deliberately omits `emailPassword` because the
+  CLI can only express "password", not "link".
+- **Admin bootstrap**: `node functions/scripts/set-admin.mjs you@example.com`.
+- **Custom domain** `instructors.openmathbooks.org`: registered on Hosting
+  and added to Firebase Auth's authorized domains. DNS (Cloudflare) needs a
+  `CNAME instructors → pretext-hub.web.app` and a `TXT
+  _acme-challenge.instructors` record, both **DNS only** (grey cloud) —
+  Cloudflare's proxy breaks Firebase's certificate provisioning.

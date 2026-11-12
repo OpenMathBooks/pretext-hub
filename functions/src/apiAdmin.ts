@@ -2,7 +2,10 @@ import type { Request } from "firebase-functions/v2/https";
 import type { Response } from "express";
 import type { DecodedIdToken } from "firebase-admin/auth";
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
+import { getStorage } from "firebase-admin/storage";
+import * as logger from "firebase-functions/logger";
 import { normalizeEmail } from "./utils";
+import { invalidateBook } from "./access";
 import { jsonBody } from "./api";
 
 const BOOK_ID_RE = /^[a-z0-9_-]{1,60}$/;
@@ -111,4 +114,45 @@ export function parseEmailList(value: unknown): string[] | null {
     out.push(normalizeEmail(trimmed));
   }
   return [...new Set(out)];
+}
+
+/**
+ * POST /api/admin/books/delete  { id, confirm }
+ *
+ * Permanently deletes a book: its Firestore doc (with the instructors
+ * subcollection) and every stored build and file under books/{id}/.
+ * `confirm` must repeat the id, so a stray request can't wipe a book.
+ */
+export async function handleAdminDeleteBook(
+  req: Request,
+  res: Response,
+  claims: DecodedIdToken
+): Promise<void> {
+  if (!requireAdmin(res, claims)) return;
+
+  const body = jsonBody(req);
+  const id = body.id;
+  if (typeof id !== "string" || !BOOK_ID_RE.test(id) || body.confirm !== id) {
+    res.status(400).json({ error: "invalid id or confirmation" });
+    return;
+  }
+
+  const ref = getFirestore().doc(`books/${id}`);
+  if (!(await ref.get()).exists) {
+    res.status(404).json({ error: "no such book" });
+    return;
+  }
+
+  // Firestore first: access is revoked the moment the doc is gone, even if
+  // the storage cleanup below fails partway.
+  await getFirestore().recursiveDelete(ref);
+  invalidateBook(id);
+  logger.info("book deleted", { bookId: id, by: claims.email });
+
+  try {
+    await getStorage().bucket().deleteFiles({ prefix: `books/${id}/` });
+  } catch (err) {
+    logger.warn("book delete: storage cleanup failed", { bookId: id, err });
+  }
+  res.json({ status: "ok" });
 }
