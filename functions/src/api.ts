@@ -1,4 +1,3 @@
-import { onRequest } from "firebase-functions/v2/https";
 import type { Request } from "firebase-functions/v2/https";
 import * as logger from "firebase-functions/logger";
 import { getAuth } from "firebase-admin/auth";
@@ -36,7 +35,7 @@ const BOOK_ID_RE = /^[a-z0-9_-]{1,60}$/;
  * client can never use the Firestore/Storage SDKs directly. Every read and
  * write flows through here, authenticated exactly like serveMaterials.
  */
-export const api = onRequest({ memory: "256MiB" }, async (req, res) => {
+export async function api(req: Request, res: Response): Promise<void> {
   // Hosting's CDN sits in front; nothing under /api may ever be cached.
   res.setHeader("Cache-Control", "private, no-store");
 
@@ -63,7 +62,7 @@ export const api = onRequest({ memory: "256MiB" }, async (req, res) => {
     logger.error("api error", { path: req.path, method: req.method, err });
     if (!res.headersSent) res.status(500).json({ error: "internal error" });
   }
-});
+}
 
 async function route(req: Request, res: Response, claims: DecodedIdToken): Promise<void> {
   const method = req.method;

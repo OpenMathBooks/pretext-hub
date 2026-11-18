@@ -1,4 +1,5 @@
-import { onRequest } from "firebase-functions/v2/https";
+import type { Request } from "firebase-functions/v2/https";
+import type { Response } from "express";
 import { getAuth } from "firebase-admin/auth";
 import { getStorage } from "firebase-admin/storage";
 import type { DecodedIdToken } from "firebase-admin/auth";
@@ -22,7 +23,7 @@ const SIGNED_URL_TTL_MS = 15 * 60 * 1000;
  *   /b/{book}/{slot}/{...rest}  → books/{book}/builds/{slot}/{ts}/{...rest}
  *                                 where ts = book.currentBuilds[slot] (HTML builds)
  */
-export const serveMaterials = onRequest({ memory: "256MiB" }, async (req, res) => {
+export async function serveMaterials(req: Request, res: Response): Promise<void> {
   const match = req.path.match(/^\/b\/([A-Za-z0-9_-]+)(\/.*)?$/);
   if (!match) {
     notFoundPage(res);
@@ -153,7 +154,7 @@ export const serveMaterials = onRequest({ memory: "256MiB" }, async (req, res) =
     if (!res.headersSent) notFoundPage(res);
     else res.end();
   });
-});
+}
 
 function escAttr(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");

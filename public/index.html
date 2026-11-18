@@ -21,11 +21,15 @@
     ul.books a:hover { text-decoration: underline; }
     .tag { color: #999; font-size: 0.85rem; margin-left: 0.6rem; }
     [hidden] { display: none !important; }
+    /* Hidden for the first 0.3 s so warm (fast) loads don't flash it. */
+    .loading { color: #999; animation: appear 0s 0.3s both; }
+    @keyframes appear { from { visibility: hidden; } to { visibility: visible; } }
   </style>
 </head>
 <body>
   <h1>Open Math Books - For Instructors</h1>
   <div class="who" id="who"></div>
+  <p class="loading" id="loading">Loading…</p>
 
   <div id="signed-out" hidden>
     <p>Private instructor materials (solutions manuals, activity guides, and
@@ -49,6 +53,7 @@
     function esc(s) { var d = document.createElement("span"); d.textContent = s; return d.innerHTML; }
 
     fetch("/api/me", { credentials: "same-origin" }).then(function (resp) {
+      document.getElementById("loading").hidden = true;
       if (resp.status === 401) {
         document.getElementById("signed-out").hidden = false;
         return;
@@ -75,6 +80,7 @@
         document.getElementById("signed-in").hidden = false;
       });
     }).catch(function () {
+      document.getElementById("loading").hidden = true;
       document.getElementById("signed-out").hidden = false;
     });
   </script>

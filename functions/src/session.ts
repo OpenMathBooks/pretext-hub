@@ -1,4 +1,5 @@
-import { onRequest } from "firebase-functions/v2/https";
+import type { Request } from "firebase-functions/v2/https";
+import type { Response } from "express";
 import { getAuth } from "firebase-admin/auth";
 import { serialize } from "cookie";
 
@@ -15,7 +16,7 @@ const COOKIE_NAME = "__session";
  * Exchanges a fresh Firebase ID token (from the sign-in page) for a
  * long-lived HttpOnly session cookie.
  */
-export const sessionLogin = onRequest(async (req, res) => {
+export async function sessionLogin(req: Request, res: Response): Promise<void> {
   res.setHeader("Cache-Control", "private");
   if (req.method !== "POST") {
     res.status(405).json({ error: "POST only" });
@@ -55,10 +56,10 @@ export const sessionLogin = onRequest(async (req, res) => {
   } catch {
     res.status(401).json({ error: "invalid ID token" });
   }
-});
+}
 
 /** GET/POST /api/sessionLogout — clears the session cookie. */
-export const sessionLogout = onRequest(async (req, res) => {
+export async function sessionLogout(_req: Request, res: Response): Promise<void> {
   res.setHeader("Cache-Control", "private");
   res.setHeader(
     "Set-Cookie",
@@ -71,4 +72,4 @@ export const sessionLogout = onRequest(async (req, res) => {
     })
   );
   res.redirect(302, "/");
-});
+}

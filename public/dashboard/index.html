@@ -72,6 +72,9 @@
     button.danger { background: #a12222; border-color: #a12222; }
     button:disabled { opacity: 0.45; cursor: not-allowed; }
     summary.danger-summary { color: #a12222; }
+    /* Hidden for the first 0.3 s so warm (fast) loads don't flash it. */
+    .loading { color: #999; animation: appear 0s 0.3s both; }
+    @keyframes appear { from { visibility: hidden; } to { visibility: visible; } }
   </style>
 </head>
 <body>
@@ -80,7 +83,7 @@
     <div class="who"><span id="who"></span> · <a href="/api/sessionLogout">Sign out</a></div>
   </header>
   <div id="status" class="status"></div>
-  <div id="books"></div>
+  <div id="books"><p class="loading">Loading your books…</p></div>
 
   <script src="/materials.js"></script>
   <script>
@@ -658,6 +661,7 @@
       document.getElementById("who").textContent = me.email || "";
       isAdmin = me.admin === true;
       var booksEl = document.getElementById("books");
+      booksEl.textContent = "";
 
       if (me.authorBooks.length === 0 && !me.admin) {
         booksEl.appendChild(el("p", { text: me.instructorBooks.length > 0
@@ -674,7 +678,10 @@
       }
 
       if (me.admin) renderAdmin(booksEl, me);
-    }, function (err) { show("error", err.message); });
+    }, function (err) {
+      document.getElementById("books").textContent = "";
+      show("error", err.message);
+    });
 
     // ---- Admin section ---------------------------------------------------
 

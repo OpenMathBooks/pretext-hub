@@ -26,28 +26,14 @@
       {
         "source": "/b/**",
         "function": {
-          "functionId": "serveMaterials",
-          "region": "us-central1"
-        }
-      },
-      {
-        "source": "/api/sessionLogin",
-        "function": {
-          "functionId": "sessionLogin",
-          "region": "us-central1"
-        }
-      },
-      {
-        "source": "/api/sessionLogout",
-        "function": {
-          "functionId": "sessionLogout",
+          "functionId": "app",
           "region": "us-central1"
         }
       },
       {
         "source": "/api/**",
         "function": {
-          "functionId": "api",
+          "functionId": "app",
           "region": "us-central1"
         }
       },

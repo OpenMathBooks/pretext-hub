@@ -9,6 +9,12 @@ Firestore + Cloud Storage, all in project `pretext-hub`.
 
 ## How a request flows
 
+All dynamic URLs (`/b/**`, `/api/**`) are rewritten to a single Cloud
+Function, `app` (`functions/src/index.ts`), which routes by path to the
+gatekeeper, the session endpoints, or the JSON API. Keeping it to one
+function means a visit pays at most one cold start (2–5 s) instead of one
+per endpoint.
+
 Every materials URL goes through the **gatekeeper**
 (`functions/src/serveMaterials.ts`):
 
